@@ -26,7 +26,7 @@ The full step-by-step guide is in `README.md` ("How to study with this site"). T
 
 **Trust levels:** "check current docs" = from memory, verify it. "unverified" (Mastery) = confirm yourself before you say it. Example numbers are assumptions.
 
-**Where things are recorded:** your plan and scores live in the Notion campaign. The site keeps tick boxes and the Review queue; with "link git sync" on, SD/LLD ticks sync to `src/progress.json` and everything else (DSA and Mastery ticks, Review queue, practice reviews) to `learner/state.json`. What has been built and checked: `docs/PROGRESS.md`.
+**Where things are recorded:** the schedule, mock log and job hunt live on one private Notion page ("Interview Plan"). The site keeps tick boxes and the Review queue; with "link git sync" on, SD/LLD ticks sync to `src/progress.json` and everything else (DSA and Mastery ticks, Review queue, practice reviews) to `learner/state.json`. What has been built and checked: `docs/PROGRESS.md`.
 
 ---
 
@@ -35,14 +35,14 @@ The full step-by-step guide is in `README.md` ("How to study with this site"). T
 
 **Protocol (every session):**
 1. Read this file + `ls src/lessons/ src/dsa-lessons/` = what exists (never trust memory for this).
-2. Ask user / check Notion hub for frontier (last lesson cleared, last mock score, DSA solves).
-3. Lesson cleared → run its drill/mock hand-off live, log to Notion (Attempt Log / roadmap toggles + XP Ledger).
+2. Check the frontier from the repo: `src/progress.json`, `src/dsa.ts`, `learner/state.json`; last mock score from the Notion plan page's log.
+3. Lesson cleared → run its drill/mock hand-off live; log the result in the plan page's mock log.
 4. SD walkthroughs + DSA pattern lessons forge incrementally: keep ≥2 unread ahead of frontier.
 5. Tune forged content with latest logged gaps — gap-tuning is why this beats paid portals.
-6. DSA solves: update BOTH Notion roadmap and `src/dsa.ts` done flags.
+6. DSA solves: the site's ticks are the record (`src/progress.json`); flip `src/dsa.ts` done flags only when asked.
 
 **Forging rules:**
-- Sources: Notion SD Master Syllabus/Sheet (SD), Grimoire chapters + roadmap (DSA). Adapt, don't invent.
+- Sources: existing lessons and the question/problem banks in this repo, plus primary docs. Adapt, don't invent. (The Notion syllabus and Grimoire are retired.)
 - Style and format for every lesson now live in `docs/STYLE.md` (plain handbook voice, no fiction). SD: what it is → why → how → code → trade-offs → when to use → interview takeaway. DSA: problem → how to recognise → brute force → idea → dry run → algorithm → Java → why it works → complexity → mistakes → practice → LeetCode, then a revision summary. LLD: concept → problem → bad design → better design → how it works → diagram → when to use → trade-offs → practice → interview summary. Mastery: overview → architecture → decisions → deep dives → questions → answer modes → production stories, with honesty labels.
 - After forging: update status here + `src/modules.ts` (SD) or lesson link in `src/dsa.ts` grouping (auto via slug), push (auto-deploys).
 - Coverage invariant: every `src/bank.ts` question maps to ≥1 lesson; every `src/dsa.ts` pattern eventually gets a lesson.
@@ -72,7 +72,7 @@ Every walkthrough now lives inside its pattern lesson, so there is no separate w
 
 ## DSA status — all 20 pattern lessons rewritten (2026-10-19)
 
-- `/dsa/` page: all 20 patterns, 144 problems, LC + LintCode links, done flags mirroring Notion. ✅ live
+- `/dsa/` page: all 20 patterns, 144 problems, LC + LintCode links, done flags are the record. ✅ live
 - All 20 pattern lessons exist and follow the per-problem format in `docs/STYLE.md`, with step-through dry runs (answers checked against brute-force tests), quizzes and a revision summary. Drill-design rule still governs RECOGNITION drills (taught-in-session patterns only); lessons ahead of reps are reference, teach before drilling.
 
 ## LLD status — all 8 lessons rewritten (2026-10-19)

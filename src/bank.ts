@@ -1,4 +1,4 @@
-// Question Bank — mirrored from Notion SD Master Sheet → Question Bank (web-validated 2026).
+// SD question bank (web-validated 2026). This file is the source.
 // `covers` names the portal lesson(s)/module teaching the question's core patterns,
 // so coverage is auditable: every question maps to teaching content.
 export interface BankQuestion {

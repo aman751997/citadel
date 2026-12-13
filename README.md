@@ -59,7 +59,7 @@ Open **Review** in the top menu. It lists the items that are due. After a card o
 - Tick boxes on **System Design** and **LLD** share the same list as each lesson's "Mark complete" button. They sync to git when "link git sync" is on in the menu.
 - Tick boxes on **DSA** lessons and **Mastery** chapters, the Review queue and each pattern's practice reviews sync to `learner/state.json` in git when "link git sync" is on. Sync runs on every page load and when you leave the tab, in both directions, so a new device or a cleared browser gets them back. Without a linked token they stay only in this browser.
 - A tutor (for example Claude with the interview-buddy skill) can read `learner/state.json` to see which questions you keep forgetting and re-plan from it. The repo is public, so this file is public too: it holds question ids, titles, boxes and dates, nothing else.
-- Your plan, calendar and scores are in the Notion campaign. The site is for learning; Notion is the record.
+- The site is the record of what you learned and solved. The only other place is one private Notion page, "Interview Plan": the week-by-week schedule, the mock and interview log, and the job hunt.
 - A map of what has been rewritten and checked is in `docs/PROGRESS.md`.
 
 ### 6. Rules that keep you honest
@@ -82,7 +82,7 @@ npm run dev
 - **DSA pattern lesson**: MDX in `src/dsa-lessons/` (frontmatter: `title`, `description`, `order`, `minutes`). Link it via `lesson:` slug in `src/dsa.ts`.
 - **War Room page**: plain Markdown in `src/war/` (`lld/` → `/lld/war/…`, `sd/` → `/sd/war/…`; frontmatter: `title`, `description`, `order`, `minutes`). Wing derives from the subfolder.
 - **LLD lesson**: MDX in `src/lld-lessons/` (frontmatter: `title`, `description`, `module` 1–4, `order`, `minutes`); modules defined in `src/lld-modules.ts`.
-- **Question data**: SD bank in `src/bank.ts`, DSA problems in `src/dsa.ts` (keep done flags in sync with Notion).
+- **Question data**: SD bank in `src/bank.ts`, DSA problems in `src/dsa.ts` (done flags are the record).
 - **Mastery chapter**: MDX in `src/mastery/<project>/` (frontmatter: `title`, `description`, `project`, `order`, `minutes`); project metadata lives in `src/mastery-projects.ts`.
 - **Field Note**: MDX in `src/field-notes/` (frontmatter: `title`, `description`, `kind` feature|drill, `date`, `minutes`, optional `status`).
 - **Public site**: never name real companies (employer, clients, tenants) or link to internal tools.

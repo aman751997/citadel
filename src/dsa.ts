@@ -1,6 +1,6 @@
-// DSA problem bank — mirrored from Notion Syllabus/Roadmap (143-problem, Blind75-anchored, NeetCode-150 complete).
+// DSA problem bank (Blind75-anchored, NeetCode-150 complete). This file is the source; the Notion roadmap is retired.
 // lc = leetcode.com/problems/<lc>/ ; premium problems carry a `lint` LintCode link (or search fallback).
-// done flags mirror Notion statuses — update BOTH when logging solves.
+// done flags = solves recorded here; browser ticks also sync via src/progress.json.
 export interface DsaProblem {
   name: string;
   lc: string; // leetcode slug

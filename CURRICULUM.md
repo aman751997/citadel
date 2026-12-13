@@ -26,7 +26,7 @@ The full step-by-step guide is in `README.md` ("How to study with this site"). T
 
 **Trust levels:** "check current docs" = from memory, verify it. "unverified" (Mastery) = confirm yourself before you say it. Example numbers are assumptions.
 
-**Where things are recorded:** your plan and scores live in the Notion campaign. The site keeps tick boxes (SD and LLD sync to git; DSA and Mastery stay in this browser) and the Review queue (this browser; use Export to back it up). What has been built and checked: `docs/PROGRESS.md`.
+**Where things are recorded:** your plan and scores live in the Notion campaign. The site keeps tick boxes and the Review queue; with "link git sync" on, SD/LLD ticks sync to `src/progress.json` and everything else (DSA and Mastery ticks, Review queue, practice reviews) to `learner/state.json`. What has been built and checked: `docs/PROGRESS.md`.
 
 ---
 

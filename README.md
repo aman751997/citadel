@@ -57,7 +57,8 @@ Open **Review** in the top menu. It lists the items that are due. After a card o
 ### 5. Where your progress is kept
 
 - Tick boxes on **System Design** and **LLD** share the same list as each lesson's "Mark complete" button. They sync to git when "link git sync" is on in the menu.
-- Tick boxes on **DSA** lessons and **Mastery** chapters, and the Review queue, live only in this browser. Clearing browser data erases them.
+- Tick boxes on **DSA** lessons and **Mastery** chapters, the Review queue and each pattern's practice reviews sync to `learner/state.json` in git when "link git sync" is on. Sync runs on every page load and when you leave the tab, in both directions, so a new device or a cleared browser gets them back. Without a linked token they stay only in this browser.
+- A tutor (for example Claude with the interview-buddy skill) can read `learner/state.json` to see which questions you keep forgetting and re-plan from it. The repo is public, so this file is public too: it holds question ids, titles, boxes and dates, nothing else.
 - Your plan, calendar and scores are in the Notion campaign. The site is for learning; Notion is the record.
 - A map of what has been rewritten and checked is in `docs/PROGRESS.md`.
 

@@ -13,5 +13,6 @@ export function toggleItem(key: string, id: string, on: boolean): string[] {
   const rest = getList(key).filter((x) => x !== id);
   const next = on ? [...rest, id] : rest;
   setJSON(key, next);
+  setJSON(`${key}:at`, Date.now()); // lets git sync tell which device changed the list last (learner-state.ts)
   return next;
 }

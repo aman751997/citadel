@@ -1,6 +1,6 @@
 # Spaced revision
 
-Lightweight, localStorage-only revision across the four wings (DSA, System Design, LLD, Mastery). No backend. Logic: `src/lib/revision.ts` (pure, tested in `tests/revision.test.ts`); page: `src/pages/review.astro` (`/review/`, linked from the nav on every page).
+Lightweight revision across the four wings (DSA, System Design, LLD, Mastery), kept in localStorage and, when git sync is linked, mirrored both ways to `learner/state.json` (`src/lib/learner-state.ts`: per item the latest review wins; Reset or a Replace import wins over older history). No backend. Logic: `src/lib/revision.ts` (pure, tested in `tests/revision.test.ts`); page: `src/pages/review.astro` (`/review/`, linked from the nav on every page).
 
 ## Algorithm (Leitner boxes)
 

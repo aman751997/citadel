@@ -8,7 +8,7 @@
 import { getJSON, setJSON } from './learn-store.ts';
 import { loadStore, loadWarning, migrate, emptyStore, REVISION_KEY, STORE_VERSION, type Store, type Item } from './revision.ts';
 
-export const LIST_KEYS = ['citadel-dsa-lessons-done-v1', 'citadel-mastery-chapters-done-v1'] as const;
+export const LIST_KEYS = ['citadel-dsa-lessons-done-v1', 'citadel-mastery-chapters-done-v1', 'citadel-course-v1'] as const;
 export const stampKey = (key: string) => `${key}:at`;
 export const RESET_KEY = `${REVISION_KEY}:resetAt`;
 const PRACTICE_KEY = /^citadel-[a-z0-9-]+-review-v1$/;

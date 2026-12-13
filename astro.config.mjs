@@ -10,7 +10,9 @@ export default defineConfig({
   integrations: [mdx()],
   markdown: {
     shikiConfig: {
-      theme: 'github-dark-dimmed',
+      // Both themes ship as CSS variables; Base.astro picks one from the system setting.
+      themes: { light: 'github-light', dark: 'github-dark-dimmed' },
+      defaultColor: false,
     },
   },
 });

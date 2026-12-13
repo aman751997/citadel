@@ -5,6 +5,7 @@
 import { DSA, type DsaProblem } from './dsa.ts';
 
 export const COURSE_KEY = 'citadel-course-v1';
+// The private Notion page: mock & interview log + job hunt (never the schedule).
 export const PLAN_URL = 'https://app.notion.com/p/435dcce9875a81e1ba60fb207336930b';
 
 type Day = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -26,7 +27,7 @@ const WEEKS: Week[] = [
     wed: { java: 'Collections internals: HashMap, ConcurrentHashMap, equals/hashCode' }, sat: ['caching'],
     sun: { mock: 'URL shortener' }, apply: 'Rewrite your resume bullets outcome-first, from the Mastery war stories. Every claim true as built. Update LinkedIn (headline, about, recruiters-only open-to-work).' },
   { w: 2, light: true, mon: ['best-time-to-buy-and-sell-stock'], tue: ['permutation-in-string', 'fruit-into-baskets'], thu: [],
-    sat: ['queues-streams'], sun: { job: 'Fill the target board on the plan page: about 5 sparring, 8 solid-exit and 7 FAANG/adjacent companies.' } },
+    sat: ['queues-streams'], sun: { job: 'Fill the target board (Notion): about 5 sparring, 8 solid-exit and 7 FAANG/adjacent companies.' } },
   { w: 3, light: true, mon: ['range-sum-query-immutable'], tue: ['product-of-array-except-self', 'subarray-sum-equals-k'], thu: ['group-anagrams', 'longest-consecutive-sequence'],
     wed: { lld: 'structural-patterns' }, sat: ['load-balancing'],
     sun: { job: 'Story 1 out loud, timed to 2 minutes: the multi-tenant filter leak (Field Notes → multi-tenant filter bugs). Then start a referral list per target company.' } },
@@ -123,14 +124,14 @@ export function buildCourse(base: string): Session[] {
       const wed = w.wed;
       if ('java' in wed) out.push({ id: `w${w.w}-wed`, week: w.w, kind: 'java', minutes: 50, problems: [], title: `Java grill: ${wed.java.split(':')[0]}`,
         steps: [review, { text: `In Claude, run /interview-buddy and say: "grill me on ${wed.java}". Answer out loud, no notes, as if in a round.` },
-          { text: 'Write the 2–3 edges you missed into the plan page’s mock log.', href: PLAN_URL }] });
+          { text: 'Write the 2–3 edges you missed into the mock log (Notion).', href: PLAN_URL }] });
       else if ('lld' in wed) out.push({ id: `w${w.w}-wed`, week: w.w, kind: 'lld', minutes: 50, problems: [], title: `LLD: ${wed.lld.replace(/-/g, ' ')}`,
         steps: [review, { text: 'Read the lesson. Before each design section, sketch your own classes on paper first.', href: `${base}lld/lessons/${wed.lld}/` },
           ...(wed.extra ? [{ text: `${wed.extra} Run it with /interview-buddy ("machine coding mock").` }] : []),
           { text: 'Tick the lesson on the LLD page.', href: `${base}lld/` }] });
       else out.push({ id: `w${w.w}-wed`, week: w.w, kind: 'mock', minutes: 50, problems: [], title: `Mock: ${wed.mock.split(':')[0]}`,
         steps: [{ text: `In Claude, run /interview-buddy and say: "mock: ${wed.mock}". Timer on, no notes.` },
-          { text: 'Log the score and what hurt on the plan page.', href: PLAN_URL }] });
+          { text: 'Log the score and what hurt in the mock log (Notion).', href: PLAN_URL }] });
     }
 
     if (w.thu.length) out.push(dsa(w, 'thu', w.thu, true));
@@ -151,7 +152,7 @@ export function buildCourse(base: string): Session[] {
     const sun = w.sun, apply = w.apply ? [{ text: w.apply, href: PLAN_URL }] : [];
     if ('mock' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'mock', minutes: 60, problems: [], title: `Mock: ${sun.mock}`,
       steps: [{ text: `In Claude, run /interview-buddy and say: "${sun.mock.startsWith('DSA') ? sun.mock : `SD mock: ${sun.mock}`}". 45 minutes, timer on, no notes.` },
-        { text: 'Log the score, what hurt and next week’s fix on the plan page.', href: PLAN_URL }, ...apply] });
+        { text: 'Log the score, what hurt and next week’s fix in the mock log (Notion).', href: PLAN_URL }, ...apply] });
     else if ('job' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'job', minutes: 60, problems: [], title: 'Job hunt', steps: [{ text: sun.job, href: PLAN_URL }, ...apply] });
     else out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'gate', minutes: 90, problems: [], title: `Gate ${sun.gate}`,
       steps: sun.gate === 1

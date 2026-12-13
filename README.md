@@ -59,7 +59,7 @@ Open **Review** in the top menu. It lists the items that are due. After a card o
 - Tick boxes on **System Design** and **LLD** share the same list as each lesson's "Mark complete" button. They sync to git when "link git sync" is on in the menu.
 - Tick boxes on **DSA** lessons and **Mastery** chapters, the Review queue and each pattern's practice reviews sync to `learner/state.json` in git when "link git sync" is on. Sync runs on every page load and when you leave the tab, in both directions, so a new device or a cleared browser gets them back. Without a linked token they stay only in this browser.
 - A tutor (for example Claude with the interview-buddy skill) can read `learner/state.json` to see which questions you keep forgetting and re-plan from it. The repo is public, so this file is public too: it holds question ids, titles, boxes and dates, nothing else.
-- The site is the record of what you learned and solved. The only other place is one private Notion page, "Interview Plan": the week-by-week schedule, the mock and interview log, and the job hunt.
+- The site is the course and the record: open **▶ Today** (`/today/`) and do the one session it shows. The only other place is one private Notion page, "Job Hunt & Mock Log".
 - A map of what has been rewritten and checked is in `docs/PROGRESS.md`.
 
 ### 6. Rules that keep you honest

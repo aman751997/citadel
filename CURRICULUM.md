@@ -26,7 +26,7 @@ The full step-by-step guide is in `README.md` ("How to study with this site"). T
 
 **Trust levels:** "check current docs" = from memory, verify it. "unverified" (Mastery) = confirm yourself before you say it. Example numbers are assumptions.
 
-**Where things are recorded:** the schedule, mock log and job hunt live on one private Notion page ("Interview Plan"). The site keeps tick boxes and the Review queue; with "link git sync" on, SD/LLD ticks sync to `src/progress.json` and everything else (DSA and Mastery ticks, Review queue, practice reviews) to `learner/state.json`. What has been built and checked: `docs/PROGRESS.md`.
+**Where things are recorded:** the course is `/today/` (`src/course.ts`). The mock log and job hunt live on one private Notion page ("Job Hunt & Mock Log"). The site keeps tick boxes and the Review queue; with "link git sync" on, SD/LLD ticks sync to `src/progress.json` and everything else (DSA and Mastery ticks, Review queue, practice reviews) to `learner/state.json`. What has been built and checked: `docs/PROGRESS.md`.
 
 ---
 
@@ -35,8 +35,8 @@ The full step-by-step guide is in `README.md` ("How to study with this site"). T
 
 **Protocol (every session):**
 1. Read this file + `ls src/lessons/ src/dsa-lessons/` = what exists (never trust memory for this).
-2. Check the frontier from the repo: `src/progress.json`, `src/dsa.ts`, `learner/state.json`; last mock score from the Notion plan page's log.
-3. Lesson cleared → run its drill/mock hand-off live; log the result in the plan page's mock log.
+2. Check the frontier from the repo: `src/progress.json`, `src/dsa.ts`, `learner/state.json`; last mock score from the Notion mock log.
+3. Lesson cleared → run its drill/mock hand-off live; log the result in the Notion mock log.
 4. SD walkthroughs + DSA pattern lessons forge incrementally: keep ≥2 unread ahead of frontier.
 5. Tune forged content with latest logged gaps — gap-tuning is why this beats paid portals.
 6. DSA solves: the site's ticks are the record (`src/progress.json`); flip `src/dsa.ts` done flags only when asked.

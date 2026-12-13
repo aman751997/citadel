@@ -33,7 +33,8 @@ const WEEKS: Week[] = [
     sun: { job: 'Story 1 out loud, timed to 2 minutes: the multi-tenant filter leak (Field Notes → multi-tenant filter bugs). Then start a referral list per target company.' } },
   { w: 4, mon: ['valid-parentheses'], tue: ['min-stack', 'daily-temperatures'], thu: ['evaluate-reverse-polish-notation', 'car-fleet'],
     wed: { java: 'Concurrency I: threads, executors, CompletableFuture, synchronized vs Lock' }, sat: ['blob-cdn', 'search'],
-    sun: { job: 'Finish the referral list. Send the first 3 sparring-tier applications.' } },
+    sun: { mock: 'Behavioral: tell me about yourself, why you are leaving, the layoff question, one project story' },
+    apply: 'Finish the referral list. Send the first 3 sparring-tier applications.' },
   { w: 5, mon: ['reverse-linked-list'], tue: ['linked-list-cycle', 'merge-two-sorted-lists'], thu: ['reorder-list', 'lru-cache'],
     wed: { lld: 'behavioral-patterns' }, sat: ['rate-limiter'], sun: { mock: 'Rate limiter' }, apply: 'Send 3 sparring-tier applications.' },
   { w: 6, mon: ['binary-search'], tue: ['search-in-rotated-sorted-array', 'find-minimum-in-rotated-sorted-array'], thu: ['koko-eating-bananas', 'time-based-key-value-store'],
@@ -53,7 +54,8 @@ const WEEKS: Week[] = [
     sun: { mock: 'DSA: two never-seen mediums, 45 minutes' }, apply: 'Send 3 applications.' },
   { w: 11, mon: ['number-of-islands'], tue: ['max-area-of-island', 'rotting-oranges'], thu: ['clone-graph', 'pacific-atlantic-water-flow'],
     wed: { lld: 'classic-problems', extra: 'Then a 45-minute timed machine-coding round: Splitwise.' }, sat: ['pattern-geospatial'],
-    sun: { job: 'Story 4 out loud, timed: the reporting engine (Mastery dossier; claim only what is built). Send 3 applications.' } },
+    sun: { mock: 'Behavioral: leadership, a conflict, a failure, and the reporting-engine story (claim only what is built)' },
+    apply: 'Send 3 applications.' },
   { w: 12, mon: ['subsets'], tue: ['combination-sum', 'permutations'], thu: ['word-search', 'letter-combinations-of-a-phone-number'],
     wed: { java: 'JPA and PostgreSQL: N+1, lazy loading, isolation and MVCC, indexes, EXPLAIN' }, sat: ['pattern-async-jobs'],
     sun: { gate: 2 }, apply: 'Send 3 applications.' },
@@ -150,14 +152,14 @@ export function buildCourse(base: string): Session[] {
         { text: 'Mark the lesson complete at the bottom of its page.' }] });
 
     const sun = w.sun, apply = w.apply ? [{ text: w.apply, href: PLAN_URL }] : [];
-    if ('mock' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'mock', minutes: 60, problems: [], title: `Mock: ${sun.mock}`,
-      steps: [{ text: `In Claude, run /interview-buddy and say: "${sun.mock.startsWith('DSA') ? sun.mock : `SD mock: ${sun.mock}`}". 45 minutes, timer on, no notes.` },
+    if ('mock' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'mock', minutes: 60, problems: [], title: `Mock: ${sun.mock.split(':')[0]}`,
+      steps: [{ text: `In Claude, run /interview-buddy and say: "${/^(DSA|Behavioral)/.test(sun.mock) ? sun.mock : `SD mock: ${sun.mock}`}". 45 minutes, timer on, no notes.` },
         { text: 'Log the score, what hurt and next week’s fix in the mock log (Notion).', href: PLAN_URL }, ...apply] });
     else if ('job' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'job', minutes: 60, problems: [], title: 'Job hunt', steps: [{ text: sun.job, href: PLAN_URL }, ...apply] });
     else out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'gate', minutes: 90, problems: [], title: `Gate ${sun.gate}`,
       steps: sun.gate === 1
         ? [{ text: 'Part 1 — in Claude: /interview-buddy, "Gate 1 DSA: one never-seen medium, 30-minute limit". Pass = solved and explained inside 30 minutes.' },
-           { text: 'Part 2 — "Gate 1 SD mock: URL shortener, cold". Pass = you reach the wrap-up inside 45 minutes.' },
+           { text: 'Part 2 — "Gate 1 SD mock: a problem I have not studied (you pick, e.g. a notification system), cold". Pass = you reach the wrap-up inside 45 minutes.' },
            { text: 'Log both results. Failed a part? This session stays open: retry it next weekend, and keep going with the course meanwhile.', href: PLAN_URL }, ...apply]
         : [{ text: 'Part 1 — /interview-buddy, "Gate 2 DSA mock: a graph problem, 30 minutes".' },
            { text: 'Part 2 — "grill me on Java concurrency, interview pace". Pass = no answer you would be embarrassed by.' },

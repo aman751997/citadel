@@ -170,15 +170,22 @@ export function buildCourse(base: string): Session[] {
            { text: 'Log all three. Retry any failed part next weekend.', href: PLAN_URL }, ...apply] });
   }
 
-  // Week 17: Boss week — every SD pattern in one design, before the final gate. DSA stays on (re-solves + one unseen each day).
-  const resolve = (id: string, lcs: string[]): Session => ({ id, week: 17, kind: 'resolve', minutes: 50, problems: [], title: 'Boss week · re-solves + one unseen',
-    steps: [review, ...lcs.map((lc) => ({ text: `${problem(lc).name} — 20 minutes, blank file.`, href: problem(lc).href })),
-      { text: '/interview-buddy, "one never-seen medium, 30 minutes". Name the pattern in the first 5 minutes.' }] });
+  // Week 17: Boss week — every SD pattern in one design and the machine-coding set, before the final gate.
+  const mc = (id: string, lesson: string, title: string): Session => ({ id, week: 17, kind: 'lld', minutes: 90, problems: [], title: `Machine coding: ${title}`,
+    steps: [review,
+      { text: 'Pick one problem. Read only its requirements, then sketch your classes on paper (10 minutes) before opening “find the classes”.', href: `${base}lld/lessons/${lesson}/` },
+      { text: 'Type it from the lesson’s minute-by-minute plan: AI off, no copy-paste, Main must run (60 minutes).' },
+      { text: 'Read the trap and the minute-60 follow-up, then add the follow-up code yourself.' },
+      { text: 'The other problems on the page are your next drills: /interview-buddy, "machine coding mock" and name one.' },
+      { text: 'Tick the lesson on the LLD page.', href: `${base}lld/` }] });
   out.push(
-    resolve('w17-mon', ['permutation-in-string', 'house-robber']),
-    resolve('w17-tue', ['network-delay-time', 'jump-game']),
+    { id: 'w17-mon', week: 17, kind: 'resolve', minutes: 50, problems: [], title: 'Boss week · re-solves + one unseen',
+      steps: [review, ...['permutation-in-string', 'house-robber'].map((lc) => ({ text: `${problem(lc).name} — 20 minutes, blank file.`, href: problem(lc).href })),
+        { text: '/interview-buddy, "one never-seen medium, 30 minutes". Name the pattern in the first 5 minutes.' }] },
+    mc('w17-tue', 'mc-games-and-engines', 'games and a task scheduler'),
     sd('w17-wed', 17, ['latest-problems'], 'System design: the 2026 set (speed round)', 90),
-    resolve('w17-thu', ['word-break', 'edit-distance']),
+    mc('w17-thu', 'mc-infra-builds', 'KV store, pub-sub queue, notifications'),
+    mc('w17-fri', 'mc-money-and-marketplace', 'wallet, order book, cab booking'),
     sd('w17-sat', 17, ['boss-food-delivery'], 'Boss Fight I: food delivery, end to end'),
     sd('w17-sun', 17, ['boss-ai-agent'], 'Boss Fight II: AI research agent, end to end'),
   );

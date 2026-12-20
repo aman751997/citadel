@@ -61,6 +61,9 @@ export const BANK: BankTier[] = [
       { name: 'LeetCode / code judge', diff: 'M', freq: 2, patterns: 'sandboxed exec (container), quotas, async queue', covers: 'Async-jobs pattern (M8)' },
       { name: 'Airbnb marketplace', diff: 'M', freq: 2, patterns: 'availability calendar lock, double-booking prevent', covers: 'Contention pattern (M6) (Ticketmaster walkthrough transfers)' },
       { name: 'Tinder / dating', diff: 'M', freq: 1, patterns: 'geo filter, swipe state, match fan-out', covers: 'Geospatial pattern (M7) + Fan-out pattern (M5)' },
+      { name: 'Live comments (Facebook Live)', diff: 'M/H', freq: 2, patterns: 'broadcast tree, sampling, partitioned pub/sub, SSE/WS gateways', covers: 'M13 The 2026 set + Realtime pattern (M4)', walkthrough: 'forged' },
+      { name: 'Fitness tracking (Strava)', diff: 'M', freq: 2, patterns: 'GPS ingest, async segment matching, geohash candidates, sorted-set leaderboards', covers: 'M13 The 2026 set + Async-jobs pattern (M8) + Time-series (M10)', walkthrough: 'forged' },
+      { name: 'Price tracker (CamelCamelCamel)', diff: 'M', freq: 2, patterns: 'URL frontier by value, per-domain politeness, change detection, alert fan-out', covers: 'M13 The 2026 set + Async-jobs pattern (M8) + Fan-out (M5)', walkthrough: 'forged' },
     ],
   },
   {
@@ -81,6 +84,9 @@ export const BANK: BankTier[] = [
       { name: 'Google Maps / routing', diff: 'H', freq: 2, patterns: 'road graph (A*, contraction hierarchies), traffic ingest', covers: 'Geospatial pattern (M7) (routing section); practice-only' },
       { name: 'Zoom / video conf', diff: 'H', freq: 2, patterns: 'WebRTC SFU vs MCU, simulcast, TURN/STUN', covers: 'Realtime pattern (M4) (media section); practice-only' },
       { name: 'Flash sale', diff: 'H', freq: 1, patterns: 'inventory reserve under burst, queue ordering, stampede', covers: 'Contention pattern (M6) (Ticketmaster walkthrough transfers)' },
+      { name: 'Online auction (eBay)', diff: 'M/H', freq: 2, patterns: 'conditional write on highest bid, DB clock for close, realtime bid feed', covers: 'M13 The 2026 set + Contention pattern (M6) + Realtime (M4)', walkthrough: 'forged' },
+      { name: '10-minute delivery (Blinkit/Zepto)', diff: 'H', freq: 2, patterns: 'per-store stock holds, live serviceability, rider assignment', covers: 'M13 The 2026 set + Contention pattern (M6) + Geospatial (M7)', walkthrough: 'forged' },
+      { name: 'UPI / P2P payments', diff: 'H', freq: 3, patterns: 'idempotency, payment state machine, PENDING + status inquiry, ledger, reconciliation', covers: 'M13 The 2026 set + Contention pattern (M6)', walkthrough: 'forged' },
     ],
   },
   {
@@ -100,6 +106,12 @@ export const BANK: BankTier[] = [
 
 // Exact lesson chapters that answer each question (verified by tests/bank.test.ts against the lesson sources).
 export const BANK_LINKS: Record<string, [lesson: string, anchor: string, label: string][]> = {
+  'Live comments (Facebook Live)': [['latest-problems', 'live-comments', 'Full walkthrough'], ['latest-problems', 'how-to-play', 'How the speed round works']],
+  'Fitness tracking (Strava)': [['latest-problems', 'strava', 'Full walkthrough'], ['latest-problems', 'pattern-map', 'Pattern map']],
+  'Price tracker (CamelCamelCamel)': [['latest-problems', 'price-tracker', 'Full walkthrough'], ['latest-problems', 'pattern-map', 'Pattern map']],
+  'Online auction (eBay)': [['latest-problems', 'auction', 'Full walkthrough'], ['latest-problems', 'pattern-map', 'Pattern map']],
+  '10-minute delivery (Blinkit/Zepto)': [['latest-problems', 'quick-commerce', 'Full walkthrough'], ['latest-problems', 'pattern-map', 'Pattern map']],
+  'UPI / P2P payments': [['latest-problems', 'upi', 'Full walkthrough'], ['latest-problems', 'pattern-map', 'Pattern map']],
   'URL shortener (TinyURL)': [['url-shortener', 'walkthrough', 'Full walkthrough'], ['url-shortener', 'keyspace', 'Code length & collisions'], ['databases', 'ids', 'ID strategies']],
   'Rate limiter': [['rate-limiter', 'walkthrough', 'Full walkthrough'], ['rate-limiter', 'token-bucket', 'Token bucket'], ['rate-limiter', 'races', 'Redis races & Lua']],
   'Unique ID generator': [['databases', 'ids', 'ID strategies'], ['url-shortener', 'counter', 'Counters & ranges']],

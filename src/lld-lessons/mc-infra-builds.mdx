@@ -1,0 +1,1064 @@
+---
+title: 'Infra Builds: KV Store, Mini Kafka, Notification Service'
+description: 'Three infrastructure machine-coding rounds, fully worked in tested Java: an in-memory key-value store with nested transactions and TTL, a pub-sub queue with partitions, consumer groups and back-pressure, and a notification service built from Strategy, Chain and Decorators. Each has the interviewer hook, clarifying questions, class diagram, minute-by-minute plan, the trap, the minute-60 follow-up and a timed mock.'
+module: 5
+order: 2
+minutes: 120
+---
+import PatternHub from '../components/PatternHub.astro';
+import Part from '../components/Part.astro';
+import Figure from '../components/Figure.astro';
+import Mermaid from '../components/Mermaid.astro';
+import Reveal from '../components/Reveal.astro';
+import HintLadder from '../components/HintLadder.astro';
+import Quiz from '../components/Quiz.astro';
+import RevisionCards from '../components/RevisionCards.astro';
+import ChapterDone from '../components/ChapterDone.astro';
+import LessonProgress from '../components/LessonProgress.astro';
+import MockInterview from '../components/MockInterview.astro';
+import { BASE } from '../paths';
+
+<PatternHub
+  pattern="lld-mc-infra-builds"
+  start="prologue"
+  logline="Backend rounds love the plumbing you use every day. A store that can undo, a queue that remembers where each reader stopped, a sender that falls back when a channel is down. Each is small enough to type in an hour, and each hides one trap that separates a pass from a polish."
+  cast={[]}
+  parts={[
+    { name: 'Part One · Undo and expiry', description: 'A key-value store where BEGIN, COMMIT and ROLLBACK nest.', links: [['kv-store', '1 · KV store with transactions']] },
+    { name: 'Part Two · A log with readers', description: 'Topics, partitions, consumer groups and a full buffer.', links: [['pubsub', '2 · Pub-sub queue (mini Kafka)'], ['workers', 'Consumer workers']] },
+    { name: 'Part Three · Reaching a human', description: 'Channels, fallback, retries and rate limits composed in the right order.', links: [['notifications', '3 · Notification service']] },
+    { name: 'Part Four · All three', description: 'Side by side, quiz and the drill order.', links: [['comparison', 'Side by side'], ['mc-quiz', 'Quiz'], ['drill-order', 'Drill order']] },
+  ]}
+  extensions={[['kv-follow-up', 'One transaction per client'], ['pubsub-follow-up', 'Dead-letter after three tries'], ['notif-follow-up', 'Add WhatsApp']]}
+  extras={[['comparison', 'Side by side'], ['drill-order', 'Drill order']]}
+  routes={[
+    { href: '#kv-store', title: 'Start with the KV store', text: 'The most common infra round: the stack of layers, tombstones and a clock you control' },
+    { href: '#pubsub', title: 'Mini Kafka', text: 'Partition by key hash, per-group offsets, ack after the work, a bounded buffer' },
+    { href: '#notifications', title: 'Notification service', text: 'Which decorator goes outside, and why the answer is a counting argument' },
+  ]}
+  note="Each chapter stands alone. Read the hook, answer the two clarifying questions yourself, name the classes, then read the code. All Java on this page compiles and is tested, including nested rollback against a brute-force oracle, eight producer threads against three consumer workers, and retry and rate-limit order. Do one chapter per sitting, then run its mock from a blank file."
+/>
+
+<LessonProgress />
+
+<h2 id="prologue">Introduction · Plumbing in a 90-minute box</h2>
+
+You already work with queues, caches and notification fan-outs. That is the edge you have in this round: the interviewer is not asking for something exotic, they are asking whether you can **build in an hour what you use daily**, and whether your code is correct when two threads touch it.
+
+The three problems here are the infrastructure favourites:
+
+| Problem | The one-line hook | The hidden skill being tested |
+|---|---|---|
+| **KV store with transactions** | "SET, GET, DELETE, then BEGIN, ROLLBACK, COMMIT. Nested." | Layered state, tombstones, and a clock you can control |
+| **Pub-sub queue** | "Producers, topics, consumer groups, each group remembers its place." | Offsets, partition ordering, and what "at least once" costs you |
+| **Notification service** | "Send by email, fall back to SMS, retry, rate limit." | Composition: Strategy, Chain and Decorators, and in which order |
+
+Every chapter follows the same walk: **hook, clarifying questions, find the classes, diagram, tested Java, a demo, the trap, the minute-60 follow-up, a timing plan, a timed mock.** Read the hook, then stop and try the questions before you open the answers. That is where the learning happens.
+
+Ground rules used in all three: money-free, no frameworks, Java 17+, time through an injected `LongSupplier` (so tests never sleep), and every public method either safe under threads or clearly marked as not.
+
+Related: <a href={`${BASE}lld/lessons/classic-problems/`}>the classic canon</a> for the five moves (cut, owner, seam, claim, clock), <a href={`${BASE}lld/lessons/concurrency-for-lld/`}>concurrency for LLD</a> for locks and conditions, and <a href={`${BASE}sd/lessons/queues-streams/`}>queues and streams</a> for the real Kafka these designs shrink.
+
+<Part n="Part One" title="Undo and expiry">
+
+One data structure, a stack of layers, and the three words everyone gets wrong: nested, delete, expired.
+
+</Part>
+
+<h2 id="kv-store">Chapter 1 · In-memory key-value store with transactions</h2>
+
+**The interviewer says:** *"Build an in-memory key-value store. `set`, `get`, `delete`. Then add transactions: `begin`, `commit`, `rollback`, and they can nest. Then, if you have time, keys that expire."*
+
+It sounds like a hash map and it is, for ten minutes. The remaining eighty are about what a transaction means when it is open inside another one.
+
+<h3 id="kv-questions">Two questions to ask before typing</h3>
+
+1. **"When I commit an inner transaction, does it reach the real data, or just the outer transaction?"** The common answer, and the one to default to, is that it merges into the parent. A later outer rollback then undoes it too. (The other reading, "COMMIT commits everything", is a three-line loop on top. Say you can do either.)
+2. **"What does a read inside a transaction see?"** Its own writes, then the outer transactions' writes, then committed data. This single sentence is the design.
+
+Also settle: values are strings, expiry is a TTL in milliseconds, and an expired key behaves exactly like a missing key.
+
+<h3 id="kv-find-classes">Find the classes first</h3>
+
+<HintLadder hints={[
+  'Think about what has to be remembered to undo a write. Do you copy the whole map on begin, or record only what changed?',
+  'One map for committed data. On top of it, a stack of small maps, one per open transaction, holding only the keys that transaction touched.',
+  'A delete inside a transaction cannot just remove a key from the small map, or the older value underneath would show through. Something has to say "this key is deleted here".',
+]} labels={['A small nudge', 'Name the moving parts', 'The trap hiding in delete', 'Compare with the answer']}>
+
+- `KvStore` owns everything: one `committed` map and a `Deque` of **layers** (one overlay map per open transaction).
+- A read walks the layers from the innermost out, then `committed`. The first hit wins.
+- `Entry(value, expiresAt)` is the stored value. `value == null` is a **tombstone**: "deleted in this layer", which stops the read from falling through to older data.
+- `begin` pushes an empty layer. `rollback` pops and drops it. `commit` pops it and merges it into the layer below, or into `committed` if it was the last one.
+- Time comes from an injected `LongSupplier`. No `System.currentTimeMillis()` in the class.
+
+That is the whole design: one class, one record, one idea.
+
+</HintLadder>
+
+<h3 id="kv-diagram">The diagram</h3>
+
+<Figure caption="Reads walk down the stack. Writes touch only the top layer. Commit merges the top layer one step down.">
+  <Mermaid code={`flowchart TB
+    R["get(k)"] --> L3
+    subgraph STACK["Open transactions (top = innermost)"]
+      L3["Layer 2: k = tombstone"]
+      L2["Layer 1: k = 2"]
+    end
+    L3 -->|"k found?<br/>stop here"| X["absent"]
+    L3 -.->|"not found"| L2
+    L2 -.->|"not found"| C["committed: k = 1"]
+    W["set / delete"] --> L3`} />
+</Figure>
+
+<h3 id="kv-code">The code</h3>
+
+```java group=kv
+import java.util.function.LongSupplier;
+
+static class KvStore {
+    // value == null is a tombstone: "deleted in this layer". It stops older values showing through.
+    private record Entry(String value, long expiresAt) {
+        boolean live(long now) { return value != null && now < expiresAt; }
+    }
+
+    private final Map<String, Entry> committed = new HashMap<>();
+    private final Deque<Map<String, Entry>> layers = new ArrayDeque<>();   // iteration order: innermost first
+    private final LongSupplier clock;
+
+    KvStore(LongSupplier clock) { this.clock = clock; }
+
+    synchronized void set(String key, String value) { write(key, new Entry(value, Long.MAX_VALUE)); }
+
+    synchronized void set(String key, String value, long ttlMillis) {
+        write(key, new Entry(value, clock.getAsLong() + ttlMillis));
+    }
+
+    synchronized Optional<String> get(String key) {
+        Entry e = find(key);
+        return e != null && e.live(clock.getAsLong()) ? Optional.of(e.value()) : Optional.empty();
+    }
+
+    synchronized boolean delete(String key) {
+        boolean existed = get(key).isPresent();        // decide before writing the tombstone
+        if (existed) write(key, new Entry(null, 0));
+        return existed;
+    }
+
+    synchronized void begin() { layers.push(new HashMap<>()); }
+
+    synchronized void rollback() {
+        if (layers.isEmpty()) throw new IllegalStateException("no open transaction");
+        layers.pop();                                  // forgetting the layer IS the undo
+    }
+
+    synchronized void commit() {
+        if (layers.isEmpty()) throw new IllegalStateException("no open transaction");
+        Map<String, Entry> top = layers.pop();
+        if (layers.isEmpty()) top.forEach(this::applyToCommitted);
+        else layers.peek().putAll(top);                // merge one level down; the outer one can still roll back
+    }
+
+    private Entry find(String key) {
+        for (Map<String, Entry> layer : layers) {       // innermost first
+            Entry e = layer.get(key);
+            if (e != null) return e;                    // a tombstone or an expired entry also stops the search
+        }
+        return committed.get(key);
+    }
+
+    private void write(String key, Entry e) {
+        if (layers.isEmpty()) applyToCommitted(key, e); else layers.peek().put(key, e);
+    }
+
+    private void applyToCommitted(String key, Entry e) {
+        if (e.value() == null) committed.remove(key); else committed.put(key, e);
+    }
+}
+```
+
+Read it once top to bottom and notice how little there is. There is no copy of the data anywhere. A transaction costs memory in proportion to what it changed, not to the size of the store.
+
+<h3 id="kv-demo">A Main-style demo</h3>
+
+```java group=kv
+static List<String> demo() {
+    long[] now = {0};                                   // the test clock: moves only when we say so
+    KvStore kv = new KvStore(() -> now[0]);
+    List<String> out = new ArrayList<>();
+
+    kv.set("a", "1");
+    kv.begin();
+    kv.set("a", "2");
+    kv.begin();
+    kv.delete("a");
+    out.add("inner sees a=" + kv.get("a").orElse("none"));
+    kv.rollback();                                      // undoes only the delete
+    out.add("after inner rollback a=" + kv.get("a").orElse("none"));
+    kv.commit();                                        // last layer: reaches committed data
+    out.add("after commit a=" + kv.get("a").orElse("none"));
+
+    kv.set("session", "x", 100);
+    now[0] = 99;
+    out.add("session at 99ms=" + kv.get("session").orElse("none"));
+    now[0] = 100;
+    out.add("session at 100ms=" + kv.get("session").orElse("none"));
+    return out;
+}
+
+public static void main(String[] args) { demo().forEach(System.out::println); }
+```
+
+Expected output, line by line: `inner sees a=none`, `after inner rollback a=2`, `after commit a=2`, `session at 99ms=x`, `session at 100ms=none`. The checker for this page runs exactly this demo and compares.
+
+<h3 id="kv-trap">The trap</h3>
+
+**Implementing delete as `layer.remove(key)`.** Walk it through: `a=1` is committed, you `begin`, you `delete("a")`, and the layer has nothing for `a`, so `get("a")` falls through to the committed `1`. The delete silently did not happen. A tombstone is the fix, and it is also why `get` must stop at the first entry it finds even when that entry is dead.
+
+The second trap is the clock. If an expired entry sits in an inner layer and you skip dead entries while searching, an older live value underneath appears to come back to life. `find` returns the dead entry on purpose.
+
+<Reveal q="Why not copy the whole map on BEGIN and restore it on ROLLBACK?">
+
+It is correct and it is the easiest version to type, so say so first. Then give the cost: begin is O(size of the store), and ten nested transactions hold ten full copies. The layer design pays only for what changed. If the interviewer's store is small and time is short, the copy approach is a defensible opening, stated as a trade-off you would replace.
+
+</Reveal>
+
+<h3 id="kv-follow-up">The minute-60 follow-up: "each client needs its own transaction"</h3>
+
+Right now `begin` is store-wide: two threads would be writing into one stack. The follow-up is the senior one, and the answer is a **move, not a rewrite**.
+
+<Reveal q="What is the smallest change so each client has its own transactions?">
+
+Split the class in two. `KvStore` keeps the `committed` map and its lock. A new `Session` object owns the `layers` stack and the same `find`, `write`, `begin`, `rollback` methods. `Session.commit` of the last layer calls `store.applyAll(top)`, which takes the store lock and applies the whole layer at once, so other clients see the commit atomically.
+
+Your code delta is mostly moving fields. Say the honest limit: two sessions that both change `a` have a **lost update** problem. Real databases solve it with versioned reads or locks; in an interview, name optimistic version checks at commit time and stop.
+
+</Reveal>
+
+<h3 id="kv-plan">Timing plan for a 90-minute round</h3>
+
+| Minutes | Do this | Done when |
+|---|---|---|
+| 0 to 8 | Ask the two questions, write the API as five method signatures | The interviewer nods at the API |
+| 8 to 25 | `committed` map, `set`, `get`, `delete`, with a tiny demo | Demo prints right |
+| 25 to 45 | `Entry`, layers, `begin`, `rollback`, `commit`, tombstones | Nested demo from this page passes by hand |
+| 45 to 60 | TTL via the injected clock, lazy expiry on read | Expiry demo passes at 99 and 100 ms |
+| 60 to 75 | The follow-up (sessions) or concurrency story | Explained, even if partly typed |
+| 75 to 90 | Tests: nested rollback, delete then rollback, TTL boundary | Five asserts, all green |
+
+If you fall behind, **cut TTL, not tombstones**. Nesting is the problem; expiry is the garnish.
+
+<MockInterview
+  id="kv-store"
+  title="KV store with transactions"
+  minutes={60}
+  phases={[
+    { name: 'Requirements and clarifying questions', minutes: 6, prompt: 'Build an in-memory KV store with set, get, delete, and nested BEGIN, COMMIT, ROLLBACK. Ask your questions and state what a read sees inside a transaction.', hints: ['Does an inner commit reach the real data, or the parent transaction?', 'What does a read see: own writes first, then what?', 'Is an expired key the same as a missing key?'], reveal: 'Inner commit merges into the parent; outer rollback can still undo it. A read sees own writes, then outer layers, then committed data. Expired equals missing. Must: set/get/delete, nested transactions. Should: TTL with an injected clock. Won’t: persistence, per-client transactions (a follow-up).' },
+    { name: 'Classes and diagram', minutes: 8, prompt: 'Name the classes and the one data structure that makes rollback cheap. Draw the read path.', hints: ['Do you copy the map on begin, or store only the changes?', 'What represents a delete inside a layer?', 'How does the class know the time?'], reveal: 'KvStore, Entry(value, expiresAt), committed map, a Deque of layers. Tombstone for delete. LongSupplier clock injected. Read path: innermost layer to outermost, then committed.' },
+    { name: 'Core code', minutes: 22, prompt: 'Write set, get, delete, begin, rollback, commit with layers and tombstones.', hints: ['write() targets the top layer, or committed when no transaction is open.', 'commit pops the top and putAll into the next layer, or applies to committed.', 'delete returns whether the key was live before the tombstone was written.'], reveal: 'Layers as a Deque with push/pop/peek; find loops layers then committed and returns the first non-null entry even if dead. commit with one layer left applies tombstones as removals.' },
+    { name: 'TTL and concurrency', minutes: 12, prompt: 'Add TTL with the injected clock. Then say what breaks with two clients.', hints: ['Store expiresAt, compare on read.', 'live means now < expiresAt.', 'One global transaction stack is shared between clients.'], reveal: 'set(k,v,ttl) stores clock+ttl; get treats now >= expiresAt as absent. Two clients: split into Store (committed + lock) and Session (layers); commit applies the layer atomically; name lost updates and optimistic versions.' },
+    { name: 'Tests', minutes: 12, prompt: 'List five tests that would catch the bugs in this design.', hints: ['A delete inside a transaction followed by rollback.', 'Inner commit then outer rollback.', 'Exactly at the expiry millisecond.'], reveal: 'Nested rollback restores the outer write; delete+rollback restores the committed value; inner commit then outer rollback loses both; get at expiresAt is absent, one ms earlier is present; rollback with no transaction throws.' },
+  ]}
+  checklist={[
+    'I asked what an inner commit does',
+    'Delete uses a tombstone',
+    'Time is injected, tests never sleep',
+    'I stated the one-client-one-stack limit and the Session split',
+  ]}
+/>
+
+<RevisionCards id="mc-kv" title="KV store revision" cards={[
+  { front: 'What is a layer?', back: 'A small map of only the keys one open transaction touched. A stack of layers sits on top of the committed map.' },
+  { front: 'What does a read do in a transaction?', back: 'Walks layers from innermost to outermost, then committed. First entry found wins, even a tombstone or an expired entry.' },
+  { front: 'Why a tombstone?', back: 'Removing the key from the layer lets an older value show through. The tombstone says deleted here, stop looking.' },
+  { front: 'What does commit do with nesting?', back: 'Pops the top layer and merges it one level down, or into committed if it was the last. Outer rollback can still undo it.' },
+  { front: 'What does rollback do?', back: 'Pops and drops the top layer. Forgetting it is the undo; nothing is replayed.' },
+  { front: 'Why inject the clock?', back: 'So TTL boundaries (99 ms live, 100 ms dead) are tested by setting a number, not by sleeping.' },
+]} />
+
+<ChapterDone id="ch-mc-kv" />
+
+<Part n="Part Two" title="A log with readers">
+
+A bounded, partitioned log where every consumer group keeps its own place.
+
+</Part>
+
+<h2 id="pubsub">Chapter 2 · Pub-sub queue (mini Kafka)</h2>
+
+**The interviewer says:** *"Design an in-process message queue. Producers publish to topics. Consumer groups read from topics. Each group remembers where it got to. Messages with the same key must stay in order. Make it thread-safe."*
+
+If you have used RabbitMQ, note the difference now, because it decides the design: in RabbitMQ a message is **removed** when acked. Here the log **stays**, and each group has a bookmark (an offset). Two groups can read the same message independently. That is the Kafka idea in one sentence.
+
+<h3 id="pubsub-questions">Two questions to ask first</h3>
+
+1. **"If a consumer reads a message and crashes before finishing, should it be seen again?"** Yes, "at least once" is the usual ask. That means the offset moves forward only after the work succeeds, and duplicates are possible. Say that out loud, including who handles duplicates (the consumer, with an idempotency key).
+2. **"What should publish do when the buffer is full: block, drop or fail?"** Pick **block with a timeout, then fail loudly**. That is back-pressure: the producer slows down instead of the process running out of memory.
+
+<h3 id="pubsub-find-classes">Find the classes first</h3>
+
+<HintLadder hints={[
+  'Per-key ordering means all messages with the same key must land in the same sequence. What do you compute from the key to pick the sequence?',
+  'Each partition is an append-only list with its own lock. Which state does a consumer group need per partition, and where should it live so one lock protects both log and bookmark?',
+  'What are the two numbers per group per partition? One is "what I have handed out", the other is "what is safely done". Which one does a crash roll back to?',
+]} labels={['A small nudge', 'Name the moving parts', 'The two offsets', 'Compare with the answer']}>
+
+- `Broker` holds topics and routes: `partition = floorMod(key.hashCode(), n)`. Same key, same partition, so same order.
+- `Partition` is the unit of ordering and of locking: an append-only log, one `ReentrantLock`, two `Condition`s (`notFull`, `notEmpty`), and the per-group offsets.
+- Per group per partition: **position** (next offset to hand out) and **committed** (next offset after finished work). A crash or a failure rewinds position to committed. That rewind **is** at-least-once.
+- `GroupConsumer` is one member of a group. It owns a fixed slice of partitions (`member, member + members, ...`), so within a group each partition has exactly one reader and order is kept.
+- `Message(key, value, partition, offset)` is an immutable record.
+
+</HintLadder>
+
+<h3 id="pubsub-diagram">The diagram</h3>
+
+<Figure caption="One topic, three partitions, two groups. Each group has its own offsets, so billing and audit read the same log independently.">
+  <Mermaid code={`classDiagram
+    class Broker {
+      +createTopic(name, partitions, capacity)
+      +subscribe(topic, group)
+      +publish(topic, key, value, timeoutMs) Message
+      +consumer(topic, group, member, members) GroupConsumer
+    }
+    class Partition {
+      -List log
+      -long base
+      -Map groups
+      +append(key, value, timeoutMs) Message
+      +read(group, max, timeoutMs) List
+      +commit(group, nextOffset)
+      +rewind(group)
+    }
+    class GroupConsumer {
+      +poll(max, timeoutMs) List
+      +commit(batch)
+      +rewind()
+    }
+    class Message {
+      key
+      value
+      partition
+      offset
+    }
+    Broker *-- Partition : topic has N
+    GroupConsumer --> Partition : assigned subset
+    Partition o-- Message : log`} />
+</Figure>
+
+<h3 id="pubsub-code">The code</h3>
+
+First the message and the partition. This is where the whole problem lives: one lock, two conditions, offsets beside the log.
+
+```java group=mq
+record Message(String key, String value, int partition, long offset) {}
+
+static class BackPressureException extends RuntimeException {
+    BackPressureException(String message) { super(message); }
+}
+
+static class Partition {
+    final int id;
+    private final int capacity;
+    private final ReentrantLock lock = new ReentrantLock();
+    private final Condition notFull = lock.newCondition();
+    private final Condition notEmpty = lock.newCondition();
+    private final List<Message> log = new ArrayList<>();          // log.get(i) holds offset base + i
+    private long base = 0;                                         // offset of log.get(0); moves up as we trim
+    private final Map<String, long[]> groups = new HashMap<>();    // group -> {position, committed}
+
+    Partition(int id, int capacity) { this.id = id; this.capacity = capacity; }
+
+    Message append(String key, String value, long timeoutMs) {
+        lock.lock();
+        try {
+            long nanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            while (log.size() >= capacity) {                       // full: wait for a commit to trim space
+                if (nanos <= 0) return null;
+                nanos = await(notFull, nanos);
+            }
+            Message m = new Message(key, value, id, base + log.size());
+            log.add(m);
+            notEmpty.signalAll();
+            return m;
+        } finally { lock.unlock(); }
+    }
+
+    void register(String group) {
+        lock.lock();
+        try { groups.putIfAbsent(group, new long[] {base, base}); }   // a new group starts at the earliest retained
+        finally { lock.unlock(); }
+    }
+
+    List<Message> read(String group, int max, long timeoutMs) {
+        lock.lock();
+        try {
+            long[] s = state(group);
+            long nanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            while (s[0] >= base + log.size()) {                    // nothing new for this group
+                if (nanos <= 0) return List.of();
+                nanos = await(notEmpty, nanos);
+            }
+            int from = (int) (s[0] - base);
+            int to = Math.min(log.size(), from + max);
+            List<Message> batch = new ArrayList<>(log.subList(from, to));   // copy: the log keeps changing
+            s[0] = base + to;                                      // position moves on delivery...
+            return batch;
+        } finally { lock.unlock(); }
+    }
+
+    void commit(String group, long nextOffset) {                   // ...committed moves only when the work is done
+        lock.lock();
+        try {
+            long[] s = state(group);
+            if (nextOffset > s[0]) throw new IllegalArgumentException("cannot commit beyond what was delivered");
+            s[1] = Math.max(s[1], nextOffset);
+            trim();
+        } finally { lock.unlock(); }
+    }
+
+    void rewind(String group) {                                    // a failed batch: hand it out again
+        lock.lock();
+        try { long[] s = state(group); s[0] = s[1]; notEmpty.signalAll(); }
+        finally { lock.unlock(); }
+    }
+
+    long lag(String group) {
+        lock.lock();
+        try { return base + log.size() - state(group)[1]; }
+        finally { lock.unlock(); }
+    }
+
+    private void trim() {                                          // drop what every group has finished with
+        if (groups.isEmpty()) return;
+        long slowest = Long.MAX_VALUE;
+        for (long[] s : groups.values()) slowest = Math.min(slowest, s[1]);
+        int drop = (int) (slowest - base);
+        if (drop > 0) {
+            log.subList(0, drop).clear();
+            base = slowest;
+            notFull.signalAll();                                   // producers waiting for space can go
+        }
+    }
+
+    private long[] state(String group) {
+        long[] s = groups.get(group);
+        if (s == null) throw new IllegalArgumentException("unknown group: " + group);
+        return s;
+    }
+
+    private static long await(Condition c, long nanos) {
+        try { return c.awaitNanos(nanos); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException("interrupted"); }
+    }
+}
+```
+
+Three details are worth saying aloud as you type:
+
+- The wait is a **`while` loop**, not an `if`. A woken thread must re-check the condition because another thread may have taken the space first.
+- `awaitNanos` returns the time left, so a timeout survives spurious wake-ups.
+- The batch is **copied** out of the log (`new ArrayList<>(subList)`) before the lock is released. A `subList` view of a list that is being trimmed will throw at you later.
+
+Now the broker, which only routes, and the group member, which only knows its partitions:
+
+```java group=mq
+static class Broker {
+    private final Map<String, List<Partition>> topics = new ConcurrentHashMap<>();
+    private final AtomicInteger roundRobin = new AtomicInteger();
+
+    void createTopic(String name, int partitions, int capacityPerPartition) {
+        List<Partition> list = new ArrayList<>();
+        for (int i = 0; i < partitions; i++) list.add(new Partition(i, capacityPerPartition));
+        if (topics.putIfAbsent(name, list) != null) throw new IllegalStateException("topic exists: " + name);
+    }
+
+    void subscribe(String topic, String group) { partitions(topic).forEach(p -> p.register(group)); }
+
+    Message publish(String topic, String key, String value, long timeoutMs) {
+        List<Partition> ps = partitions(topic);
+        int index = key == null
+            ? Math.floorMod(roundRobin.getAndIncrement(), ps.size())   // no key, no ordering promise: spread evenly
+            : Math.floorMod(key.hashCode(), ps.size());                // same key, same partition, same order
+        Message m = ps.get(index).append(key, value, timeoutMs);
+        if (m == null) throw new BackPressureException("partition " + index + " of " + topic + " is full");
+        return m;
+    }
+
+    GroupConsumer consumer(String topic, String group, int member, int members) {
+        return new GroupConsumer(partitions(topic), group, member, members);
+    }
+
+    List<Partition> partitions(String topic) {
+        List<Partition> ps = topics.get(topic);
+        if (ps == null) throw new IllegalArgumentException("unknown topic: " + topic);
+        return ps;
+    }
+}
+
+static class GroupConsumer {
+    private final Map<Integer, Partition> assigned = new LinkedHashMap<>();
+    private final String group;
+
+    GroupConsumer(List<Partition> all, String group, int member, int members) {
+        this.group = group;
+        for (int i = member; i < all.size(); i += members) assigned.put(i, all.get(i));   // each partition has one owner
+    }
+
+    List<Message> poll(int max, long timeoutMs) {
+        List<Message> out = new ArrayList<>();
+        if (assigned.isEmpty()) {                                  // more members than partitions: this one idles
+            try { Thread.sleep(timeoutMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return out;
+        }
+        long slice = timeoutMs / assigned.size();                  // ponytail: simple split of the wait; a selector would be fairer
+        for (Partition p : assigned.values()) {
+            out.addAll(p.read(group, max - out.size(), out.isEmpty() ? slice : 0));
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    void commit(List<Message> batch) {                             // call this AFTER the work succeeded
+        Map<Integer, Long> next = new HashMap<>();
+        for (Message m : batch) next.merge(m.partition(), m.offset() + 1, Math::max);
+        next.forEach((partition, offset) -> assigned.get(partition).commit(group, offset));
+    }
+
+    void rewind() { assigned.values().forEach(p -> p.rewind(group)); }
+}
+```
+
+<h3 id="pubsub-demo">A Main-style demo</h3>
+
+```java group=mq
+static List<String> demo() {
+    Broker broker = new Broker();
+    broker.createTopic("orders", 3, 100);
+    broker.subscribe("orders", "billing");
+    broker.subscribe("orders", "audit");
+    for (int i = 0; i < 4; i++) broker.publish("orders", "user-A", "A" + i, 100);
+    broker.publish("orders", "user-B", "B0", 100);
+
+    GroupConsumer billing = broker.consumer("orders", "billing", 0, 1);
+    GroupConsumer audit = broker.consumer("orders", "audit", 0, 1);
+    List<String> out = new ArrayList<>();
+
+    List<Message> got = billing.poll(10, 0);
+    out.add("billing got " + got.size());
+    out.add("user-A order: " + got.stream().filter(m -> m.key().equals("user-A")).map(Message::value).collect(Collectors.joining(",")));
+    billing.commit(got);
+    out.add("audit still sees " + audit.poll(10, 0).size());       // its offsets never moved
+    return out;
+}
+
+public static void main(String[] args) { demo().forEach(System.out::println); }
+```
+
+Expected: `billing got 5`, `user-A order: A0,A1,A2,A3`, `audit still sees 5`.
+
+<h3 id="pubsub-trap">The trap</h3>
+
+**Committing before the work.** The tempting loop is `batch = poll(); commit(batch); process(batch)`. It looks tidy, and it silently loses messages: crash after commit and before processing, and the bookmark has already moved past work that never happened. That is **at most once**. The order the interviewer wants to hear is poll, process, then commit. The price is duplicates after a crash, so the handler must tolerate seeing a message twice.
+
+The second trap is guessing at ordering. Order exists **per partition**, so per key. Across keys there is none, and a group with two members reading different partitions has no global order either. Say it before they ask.
+
+<Reveal q="Why is a Partition the unit of locking and not the whole broker?">
+
+Because the only invariants are per partition: offsets are contiguous, trimming depends on that partition's group bookmarks, and ordering is per partition. A broker-wide lock would make eight producers on eight keys queue behind one another for no correctness gain. The checker on this page runs eight producer threads and three consumers with a tiny buffer, and the broker never takes a lock of its own.
+
+</Reveal>
+
+<h3 id="workers">Consumer workers: the concurrency section</h3>
+
+The queue is only useful when something drains it. A group of workers is just `n` threads, each holding one `GroupConsumer` with a different member index:
+
+```java group=mq
+static class Workers {
+    static List<Thread> start(Broker broker, String topic, String group, int n,
+                              java.util.function.Consumer<Message> handler, AtomicBoolean stop) {
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            GroupConsumer consumer = broker.consumer(topic, group, i, n);
+            Thread t = new Thread(() -> {
+                while (!stop.get()) {
+                    List<Message> batch = consumer.poll(10, 20);
+                    try {
+                        batch.forEach(handler);
+                        consumer.commit(batch);                    // after the work: at-least-once
+                    } catch (RuntimeException e) {
+                        consumer.rewind();                         // not committed, so it is delivered again
+                    }
+                }
+            }, group + "-worker-" + i);
+            t.start();
+            threads.add(t);
+        }
+        return threads;
+    }
+}
+```
+
+What to say about it, in the order an interviewer will probe:
+
+| Question | Answer |
+|---|---|
+| Why is order still kept with three workers? | A partition has exactly one owner in the group, so its messages are handled one after another by one thread. Key to partition to owner is a single path. |
+| What if the handler fails? | `rewind` puts position back to committed. The whole uncommitted batch is delivered again, including the messages that had already succeeded. That is why handlers must be idempotent. |
+| What if there are more workers than partitions? | The extra ones idle. Parallelism is capped by partition count, so choose partitions for your maximum parallelism. |
+| How does a slow consumer affect producers? | Its committed offset holds back trimming, the partition fills, and `append` blocks, then fails with `BackPressureException`. That is the intended push-back, and it shows up as lag. |
+| What would a real broker add? | Rebalancing when members join or leave, a heartbeat to detect dead consumers, persistence, replication. Name them; do not build them. |
+
+For how the real thing handles those, read the <a href={`${BASE}sd/lessons/queues-streams/`}>queues and streams lesson</a>: the in-memory partition here is the same shape as a Kafka partition, minus the disk and the cluster.
+
+<h3 id="pubsub-follow-up">The minute-60 follow-up: "poison messages keep failing forever"</h3>
+
+Try it: with the code above, a message that always throws is redelivered in a tight loop and blocks everything behind it in that partition.
+
+<Reveal q="What is the smallest change to give up on a message after three tries?">
+
+Keep a `Map<String, Integer> failures` in the worker, keyed `partition:offset`. In the `catch` block, increment it. When it reaches three, publish the message to a topic named `orders.dlq` and then **commit past it** instead of rewinding. The log moves on, and a human or a repair job reads the dead-letter topic.
+
+It is about ten lines in `Workers` and touches no class in the broker. Say the cost: retrying inline blocks that partition meanwhile, which is why real systems retry through a separate retry topic with a delay.
+
+</Reveal>
+
+<h3 id="pubsub-plan">Timing plan for a 90-minute round</h3>
+
+| Minutes | Do this | Done when |
+|---|---|---|
+| 0 to 8 | Ask both questions, state at-least-once and per-key order, sketch four classes | Interviewer agrees on semantics |
+| 8 to 25 | `Message`, `Partition` with `append` and `read` only, single group, no limits | Publish then poll prints the right messages |
+| 25 to 40 | `Broker` with key hashing, `subscribe`, a second group | The demo above works: two groups, independent |
+| 40 to 55 | `commit` and `rewind` (position vs committed) | A rewound read returns the same batch |
+| 55 to 70 | Capacity, `notFull`, `trim`, `BackPressureException` | Full partition fails after the timeout |
+| 70 to 85 | `GroupConsumer` and `Workers`, run eight producers | Count in equals count out |
+| 85 to 90 | Name rebalancing, retries and persistence as not built | Said in one breath |
+
+If you are short of time, build everything for **one partition and one group first**, and widen to partitions and groups after it works.
+
+<MockInterview
+  id="pubsub-queue"
+  title="Pub-sub queue (mini Kafka)"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and semantics', minutes: 8, prompt: 'Design an in-process pub-sub queue with topics, partitions, consumer groups, per-group offsets and a bounded buffer. State your delivery guarantee and your ordering guarantee.', hints: ['What happens if a consumer crashes mid-batch?', 'Where does ordering exist: globally, per topic, per partition?', 'When the buffer is full: block, drop or fail?'], reveal: 'At-least-once: offset moves after the work. Order per partition, so per key. Full buffer: block with a timeout, then BackPressureException. Must: publish, group consumers with independent offsets, commit. Won’t: persistence, rebalancing, replication.' },
+    { name: 'Classes and diagram', minutes: 10, prompt: 'Name the classes, say where the lock lives and what state each group keeps per partition.', hints: ['What is the unit of ordering?', 'Which two numbers does a group keep per partition?', 'Does the broker need its own lock?'], reveal: 'Broker routes, Partition owns log + lock + group offsets {position, committed}, GroupConsumer owns a slice of partitions, Message is a record. The broker holds only a ConcurrentHashMap of topics.' },
+    { name: 'Partition and broker code', minutes: 30, prompt: 'Write Partition.append/read/commit/rewind and Broker.publish with key hashing.', hints: ['Wait in a while loop on a Condition.', 'Copy the batch before releasing the lock.', 'floorMod, never raw modulo of hashCode.'], reveal: 'append waits on notFull while size >= capacity; read waits on notEmpty and advances position; commit sets committed = max(committed, next) and trims to the slowest group; rewind sets position = committed. publish picks floorMod(key.hashCode(), n).' },
+    { name: 'Consumers and workers', minutes: 20, prompt: 'Write a group consumer and a worker loop that is at-least-once. Explain what happens when a handler throws.', hints: ['Which member owns which partition?', 'Process first, commit second.', 'What does rewind do?'], reveal: 'Member i owns partitions i, i + members, ...; the worker loops poll, handler, commit; on exception rewind, so the batch is redelivered. Idempotent handlers absorb duplicates.' },
+    { name: 'Concurrency check and tests', minutes: 22, prompt: 'Eight producers publish at once to a small buffer while three workers drain. What do you assert?', hints: ['Count in equals count out (as a set).', 'Per-key order as seen by the handler.', 'A message that fails once appears at least twice.'], reveal: 'Assert the set of handled values equals the set published, that each key’s values arrive in increasing order, that a handler failure causes a redelivery rather than a loss, and that a full partition throws BackPressureException after the timeout.' },
+  ]}
+  checklist={[
+    'I said at-least-once and what it costs (duplicates)',
+    'Order is per key, through one partition and one owner',
+    'Commit happens after the work',
+    'Back-pressure is explicit: block, time out, fail loudly',
+    'Waits are in while loops on conditions',
+  ]}
+/>
+
+<RevisionCards id="mc-pubsub" title="Pub-sub revision" cards={[
+  { front: 'How do you keep per-key order?', back: 'partition = floorMod(key.hashCode(), n). Same key, same partition. Each partition has one reader per group, so the order survives.' },
+  { front: 'Position vs committed?', back: 'Position is the next offset to hand out. Committed is the next offset after the work finished. A failure rewinds position to committed.' },
+  { front: 'Why is committing before processing wrong?', back: 'A crash in between loses messages (at-most-once). Poll, process, then commit gives at-least-once, with duplicates possible.' },
+  { front: 'What gives back-pressure?', back: 'A bounded partition. A slow group holds back its committed offset, so trimming stops, the buffer fills, and append blocks then fails.' },
+  { front: 'How do two groups both see a message?', back: 'The log is not consumed on read. Each group has its own offsets, so each reads the whole log independently.' },
+  { front: 'Why a while loop around await?', back: 'Another thread may take the space or message before this one runs, and wake-ups can be spurious. Re-check the condition.' },
+  { front: 'More workers than partitions?', back: 'The extras idle. Parallelism within a group is capped by the partition count.' },
+]} />
+
+<ChapterDone id="ch-mc-pubsub" />
+
+<Part n="Part Three" title="Reaching a human">
+
+When one channel is down, the user still has to hear from you, and not three times a minute.
+
+</Part>
+
+<h2 id="notifications">Chapter 3 · Notification service</h2>
+
+**The interviewer says:** *"Design a notification service. Send over email, SMS and push. A user picks their preferred channel order. If a channel fails, fall back to the next. Retry a flaky channel a few times first, and do not let one user get flooded."*
+
+This one is a **pattern showcase**, and that is the trap in disguise: the interviewer wants three patterns composed correctly, not three patterns name-dropped.
+
+<h3 id="notif-questions">Two questions to ask first</h3>
+
+1. **"Is a throttled notification a failure that should fall back to the next channel?"** Say no. If rate limiting triggered a fallback, the limit would be trivially bypassed by switching channels. A throttled notification stops.
+2. **"Are some notifications exempt from a user's mute settings, like a one-time password?"** Usually yes. Ask it, then build the plain mute and name the exemption as a follow-up flag.
+
+<h3 id="notif-find-classes">Find the classes first</h3>
+
+<HintLadder hints={[
+  'Email, SMS and push all do the same job with different plumbing. Which pattern makes them interchangeable, and what is the single method?',
+  'Retry and rate limiting both wrap a sender and still look like a sender from outside. Which pattern is that, and what does it let you do with the order?',
+  'There are three outcomes, not two. Which three, and which of them should trigger the next channel?',
+]} labels={['A small nudge', 'Name the moving parts', 'Three outcomes', 'Compare with the answer']}>
+
+- `Sender` is the Strategy: `send(Delivery) -> Result`. Email, SMS and push are implementations; real ones call a provider, test ones are fakes.
+- `RetrySender` and `RateLimitedSender` are **Decorators**: they implement `Sender`, hold a `Sender`, and add one behaviour. Because they look like a sender, you can stack them in any order.
+- `NotificationService` is the **Chain**: it walks the user's ordered channels, calls each sender, and moves on only when the result is `FAILED`.
+- `Result` has three values: `SENT` (stop, done), `THROTTLED` (stop, do not fall back), `FAILED` (try the next channel).
+- `User` carries addresses per channel, a preferred order, and muted categories. A tiny `render` function fills `{{name}}`-style placeholders.
+
+</HintLadder>
+
+<h3 id="notif-diagram">The diagram</h3>
+
+<Figure caption="The service walks the user's channel order. Each channel is a stack of decorators around a raw sender.">
+  <Mermaid code={`classDiagram
+    class NotificationService {
+      +notify(userId, category, template, vars) Outcome
+    }
+    class Sender {
+      <<interface>>
+      +kind() Kind
+      +send(Delivery) Result
+    }
+    class RateLimitedSender {
+      -max
+      -windowMs
+    }
+    class RetrySender {
+      -attempts
+      -baseDelayMs
+    }
+    class RawSender {
+      email / sms / push
+    }
+    class User {
+      addresses
+      order
+      muted
+    }
+    NotificationService --> Sender : per Kind
+    NotificationService --> User
+    Sender <|.. RateLimitedSender
+    Sender <|.. RetrySender
+    Sender <|.. RawSender
+    RateLimitedSender o-- Sender : wraps
+    RetrySender o-- Sender : wraps`} />
+</Figure>
+
+<h3 id="notif-code">The code</h3>
+
+The vocabulary, the two decorators, and a controllable fake for tests:
+
+```java group=notif
+import java.util.function.LongConsumer;
+import java.util.function.LongSupplier;
+
+enum Kind { EMAIL, SMS, PUSH }
+
+enum Result { SENT, FAILED, THROTTLED, SKIPPED }
+
+record Delivery(String userId, String address, String body) {}
+
+interface Sender {
+    Kind kind();
+    Result send(Delivery delivery);
+}
+
+// Decorator 1: try again when the channel itself fails. Throttled or sent results are returned untouched.
+static class RetrySender implements Sender {
+    private final Sender inner;
+    private final int attempts;
+    private final long baseDelayMs;
+    private final LongConsumer sleeper;                       // injected, so tests do not wait
+
+    RetrySender(Sender inner, int attempts, long baseDelayMs, LongConsumer sleeper) {
+        this.inner = inner; this.attempts = attempts; this.baseDelayMs = baseDelayMs; this.sleeper = sleeper;
+    }
+
+    public Kind kind() { return inner.kind(); }
+
+    public Result send(Delivery d) {
+        for (int i = 0; i < attempts; i++) {
+            Result r = inner.send(d);
+            if (r != Result.FAILED) return r;
+            if (i < attempts - 1) sleeper.accept(baseDelayMs << i);       // 100, 200, 400 ... exponential backoff
+        }
+        return Result.FAILED;
+    }
+}
+
+// Decorator 2: at most `max` per user per window (sliding log). Counted when the attempt begins.
+static class RateLimitedSender implements Sender {
+    private final Sender inner;
+    private final int max;
+    private final long windowMs;
+    private final LongSupplier clock;
+    private final Map<String, Deque<Long>> history = new HashMap<>();
+
+    RateLimitedSender(Sender inner, int max, long windowMs, LongSupplier clock) {
+        this.inner = inner; this.max = max; this.windowMs = windowMs; this.clock = clock;
+    }
+
+    public Kind kind() { return inner.kind(); }
+
+    public Result send(Delivery d) {
+        if (!reserve(d.userId())) return Result.THROTTLED;
+        return inner.send(d);                                  // the slow call happens outside the lock
+    }
+
+    private synchronized boolean reserve(String userId) {
+        long now = clock.getAsLong();
+        Deque<Long> times = history.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        while (!times.isEmpty() && times.peekFirst() <= now - windowMs) times.pollFirst();
+        if (times.size() >= max) return false;
+        times.addLast(now);
+        return true;
+    }
+}
+
+// A test double: fails its first N attempts, then succeeds, and remembers what it sent.
+static class FakeSender implements Sender {
+    private final Kind kind;
+    private int failuresLeft;
+    int attempts;
+    final List<String> sent = new ArrayList<>();
+
+    FakeSender(Kind kind, int failFirst) { this.kind = kind; this.failuresLeft = failFirst; }
+
+    public Kind kind() { return kind; }
+
+    public synchronized Result send(Delivery d) {
+        attempts++;
+        if (failuresLeft > 0) { failuresLeft--; return Result.FAILED; }
+        sent.add(d.address() + ": " + d.body());
+        return Result.SENT;
+    }
+}
+```
+
+Then the service: users, templates, and the chain walk.
+
+```java group=notif
+record User(String id, String name, Map<Kind, String> addresses, List<Kind> order, Set<String> muted) {}
+
+record Outcome(Result result, Kind via, List<String> trail) {}
+
+static String render(String template, Map<String, String> vars) {
+    StringBuilder out = new StringBuilder();
+    int i = 0;
+    while (true) {
+        int open = template.indexOf("{{", i);
+        if (open < 0) { out.append(template, i, template.length()); return out.toString(); }
+        int close = template.indexOf("}}", open);
+        if (close < 0) throw new IllegalArgumentException("unclosed placeholder in template");
+        out.append(template, i, open);
+        String name = template.substring(open + 2, close).trim();
+        String value = vars.get(name);
+        if (value == null) throw new IllegalArgumentException("missing variable: " + name);   // fail loudly, never send "{{otp}}"
+        out.append(value);
+        i = close + 2;
+    }
+}
+
+static class NotificationService {
+    private final Map<Kind, Sender> senders = new EnumMap<>(Kind.class);
+    private final Map<String, User> users = new ConcurrentHashMap<>();
+    private final Map<String, String> templates = new ConcurrentHashMap<>();
+
+    void register(Sender sender) { senders.put(sender.kind(), sender); }
+    void addUser(User user) { users.put(user.id(), user); }
+    void addTemplate(String name, String text) { templates.put(name, text); }
+
+    Outcome notify(String userId, String category, String templateName, Map<String, String> vars) {
+        User user = users.get(userId);
+        if (user == null) throw new IllegalArgumentException("unknown user: " + userId);
+        if (user.muted().contains(category)) return new Outcome(Result.SKIPPED, null, List.of("muted:" + category));
+
+        String text = templates.get(templateName);
+        if (text == null) throw new IllegalArgumentException("unknown template: " + templateName);
+        Map<String, String> all = new HashMap<>(vars);
+        all.putIfAbsent("name", user.name());
+        String body = render(text, all);                       // render once, before any channel is tried
+
+        List<String> trail = new ArrayList<>();
+        for (Kind kind : user.order()) {                       // the chain: the user's preferred order
+            String address = user.addresses().get(kind);
+            Sender sender = senders.get(kind);
+            if (address == null || sender == null) continue;
+            Result r = sender.send(new Delivery(userId, address, body));
+            trail.add(kind + ":" + r);
+            if (r == Result.SENT) return new Outcome(r, kind, trail);
+            if (r == Result.THROTTLED) return new Outcome(r, kind, trail);    // a limit must not be dodged by switching channel
+        }
+        return new Outcome(Result.FAILED, null, trail);
+    }
+}
+```
+
+<h3 id="notif-demo">A Main-style demo</h3>
+
+```java group=notif
+static List<String> demo() {
+    long[] now = {0};
+    List<Long> sleeps = new ArrayList<>();
+    FakeSender email = new FakeSender(Kind.EMAIL, 99);          // email is down
+    FakeSender sms = new FakeSender(Kind.SMS, 0);
+
+    NotificationService service = new NotificationService();
+    service.register(new RateLimitedSender(new RetrySender(email, 3, 100, sleeps::add), 5, 60_000, () -> now[0]));
+    service.register(new RateLimitedSender(new RetrySender(sms, 3, 100, sleeps::add), 2, 60_000, () -> now[0]));
+    service.addUser(new User("u1", "Asha", Map.of(Kind.EMAIL, "asha@example.com", Kind.SMS, "+91-00000"),
+                             List.of(Kind.EMAIL, Kind.SMS), Set.of()));
+    service.addTemplate("otp", "Hi {{name}}, your code is {{code}}");
+
+    List<String> out = new ArrayList<>();
+    for (int i = 1; i <= 3; i++) {
+        Outcome o = service.notify("u1", "security", "otp", Map.of("code", "48" + i));
+        out.add("#" + i + " " + o.result() + " " + o.trail());
+    }
+    out.add("email attempts=" + email.attempts + " sleeps=" + sleeps);
+    out.add("sms got " + sms.sent);
+    return out;
+}
+
+public static void main(String[] args) { demo().forEach(System.out::println); }
+```
+
+Walk it by hand before you run it. Notification 1: email fails three times (sleeping 100, then 200 ms), then SMS sends. Notification 2: same, SMS sends again. Notification 3: email fails, then SMS is **throttled** (limit 2) and the chain stops. Email used 9 attempts, and was never throttled because its limit is 5.
+
+<h3 id="notif-trap">The trap: which decorator goes outside</h3>
+
+You can stack the two decorators either way, and the choice changes behaviour. This is the question the round is really about.
+
+| Order (outside first) | One notification to a dead channel | Verdict |
+|---|---|---|
+| **RateLimit(Retry(raw))** | One quota unit is spent for the whole notification, however many retries happen inside. | Correct: the limit counts notifications the user would receive |
+| Retry(RateLimit(raw)) | Every retry spends quota. With max 2, one dead-channel notification burns the whole window, then the third attempt reports THROTTLED. | Wrong: the user gets nothing and is also locked out |
+
+Think of it as a counting question: **what is one unit of the limit?** A notification (outside Retry) or an attempt (inside Retry). Business wants the first. The checker builds both orders and proves the second one drains the quota.
+
+The smaller traps: render the template **before** trying any channel (so a missing variable fails once, loudly, instead of after a send); and release the rate-limit lock before the network call, as `reserve` does, or one slow provider blocks every user.
+
+<Reveal q="Should the retry sleep inside the sending thread?">
+
+In the interview version, yes, and you injected the sleeper so tests do not wait. Say that in production a sleeping worker is wasted capacity: a failed delivery goes back onto a **delay queue** (or a retry topic like the one in the <a href={`${BASE}lld/lessons/mc-infra-builds/#pubsub`}>pub-sub chapter</a>) and a worker picks it up later. The decorators stay as they are; only the scheduler changes.
+
+</Reveal>
+
+<h3 id="notif-follow-up">The minute-60 follow-up: "add WhatsApp"</h3>
+
+<Reveal q="What do you edit to add a fourth channel?">
+
+Three small things and zero edits to the service logic: add `WHATSAPP` to `Kind`, write `WhatsAppSender implements Sender`, and register it wrapped in the same decorators (`service.register(new RateLimitedSender(new RetrySender(new WhatsAppSender(...), 3, 100, ...), ...))`). Users who want it put `WHATSAPP` in their `order`. `NotificationService.notify` already loops over whatever the user's order contains, which is exactly why the chain was a loop and not a hand-written `if` ladder.
+
+Bonus the interviewer likes: category-based exemptions (OTP ignores mute) are one boolean on the category, checked next to the `muted` test.
+
+</Reveal>
+
+<h3 id="notif-plan">Timing plan for a 90-minute round</h3>
+
+| Minutes | Do this | Done when |
+|---|---|---|
+| 0 to 8 | The two questions, three outcomes (sent, failed, throttled), the five class names | Interviewer agrees throttled stops the chain |
+| 8 to 25 | `Sender`, a fake, `User`, `NotificationService` with the channel loop | Fallback demo works with no decorators |
+| 25 to 40 | `render` with loud failures, mute, unknown user | Missing variable throws |
+| 40 to 55 | `RetrySender` with an injected sleeper | Attempts and delays asserted |
+| 55 to 70 | `RateLimitedSender`, then the order argument, spoken | Two orders compared on paper |
+| 70 to 90 | The WhatsApp follow-up, tests, async story | Delta described in one sentence |
+
+<MockInterview
+  id="notification-service"
+  title="Notification service"
+  minutes={60}
+  phases={[
+    { name: 'Requirements and outcomes', minutes: 7, prompt: 'Design a notification service with email, SMS and push, user channel preferences, fallback, retry and per-user rate limiting. State the possible outcomes of a send and which ones trigger fallback.', hints: ['A send can succeed, fail, or be refused for a limit.', 'Should a throttled send try the next channel?', 'Where does mute or opt-out get checked?'], reveal: 'Outcomes: SENT (stop), FAILED (next channel), THROTTLED (stop, a limit must not be dodged by switching channel), SKIPPED for muted. Must: ordered channels, retry, rate limit, templates. Won’t: real providers, scheduling, batching.' },
+    { name: 'Patterns and diagram', minutes: 10, prompt: 'Which pattern do you use for channels, for fallback, and for retry and rate limit? Draw it.', hints: ['One interface, many implementations.', 'A wrapper that is also a sender.', 'A loop over the user’s order is a chain.'], reveal: 'Sender is a Strategy. RetrySender and RateLimitedSender are Decorators implementing Sender. The service loops over user.order(), which is the Chain. User carries addresses, order, muted.' },
+    { name: 'Core code', minutes: 20, prompt: 'Write the service loop, template rendering, and the two decorators.', hints: ['Render before trying any channel.', 'Retry only on FAILED; backoff by shifting the base delay.', 'Sliding log of timestamps per user; do the send outside the lock.'], reveal: 'render throws on a missing variable. Retry: for i < attempts, if result != FAILED return it, sleep base << i. RateLimited: synchronized reserve() evicts old timestamps and checks size < max; inner.send runs after the lock is released.' },
+    { name: 'Decorator order', minutes: 8, prompt: 'Retry outside or inside the rate limiter? Show what happens to a user with one dead channel and a limit of 2.', hints: ['What is one unit of the limit?', 'How many times is the limiter called per notification in each order?', 'What does the third attempt return?'], reveal: 'RateLimit outside Retry: one unit per notification. Retry outside RateLimit: each retry spends quota, so one dead-channel notification burns the window and the third attempt reports THROTTLED. Choose the first.' },
+    { name: 'Follow-up and tests', minutes: 15, prompt: 'Add WhatsApp. Then list five tests.', hints: ['Which class changes? Probably none in the service.', 'Fake sender with N failures.', 'Manual clock for the window.'], reveal: 'New Kind value, new Sender, registered with the same decorators. Tests: fallback order, retry attempts and delays, throttle stops the chain, window slides with the clock, missing template variable throws.' },
+  ]}
+  checklist={[
+    'Three outcomes, and throttled does not fall back',
+    'Decorators wrap Sender and are stacked outside-in on purpose',
+    'Time and sleep are injected',
+    'I rendered once, before any channel',
+    'I explained the order with a counting argument',
+  ]}
+/>
+
+<RevisionCards id="mc-notif" title="Notification revision" cards={[
+  { front: 'Which pattern for each part?', back: 'Channels: Strategy (Sender). Fallback: Chain, a loop over the user’s order. Retry and rate limit: Decorators that implement Sender.' },
+  { front: 'What are the outcomes and which fall back?', back: 'SENT stops. FAILED goes to the next channel. THROTTLED stops (a limit must not be dodged). SKIPPED for muted users.' },
+  { front: 'Which decorator goes outside?', back: 'RateLimit outside Retry. The limit then counts notifications, not attempts. The other order lets one dead channel burn the whole quota.' },
+  { front: 'Why inject the sleeper and the clock?', back: 'Backoff delays and window expiry are tested by recording a number or moving a clock, never by waiting.' },
+  { front: 'Why render the template first?', back: 'A missing variable then fails once, loudly, before any channel is touched, and nobody receives the text {{code}}.' },
+  { front: 'Why release the lock before sending?', back: 'The send is a slow network call. Holding a limiter lock across it would make one slow provider block every user.' },
+]} />
+
+<ChapterDone id="ch-mc-notif" />
+
+<Part n="Part Four" title="All three">
+
+What they share, a quick quiz, and how to spend your drill hours.
+
+</Part>
+
+<h2 id="comparison">Side by side</h2>
+
+| | KV store | Pub-sub queue | Notification service |
+|---|---|---|---|
+| **Core structure** | Stack of overlay maps over a base map | Append-only log per partition with per-group bookmarks | Ordered channels, each a stack of decorators |
+| **Invariant owner** | `KvStore`, one lock | `Partition`, one lock and two conditions | Each decorator owns its own concern |
+| **Seam on the axis that changes** | `Entry` (add versions later) | Partitioner and handler | `Sender` interface |
+| **Injected for tests** | Clock | Timeouts, handler | Clock and sleeper |
+| **The trap** | Delete without a tombstone | Commit before the work | Decorator order |
+| **Minute-60 follow-up** | Per-client sessions | Dead-letter after N tries | A fourth channel |
+| **Real-world cousin** | Redis MULTI, database savepoints | Kafka, SQS FIFO groups | Any alerting pipeline |
+| **What to cut when late** | TTL | Back-pressure | Templates |
+
+The pattern across all three is the five moves from the <a href={`${BASE}lld/lessons/classic-problems/#skeleton`}>classic canon</a>: cut the scope out loud, give each invariant one owner, put one seam where change is likely, make the contended step one atomic claim, and inject the clock.
+
+<h2 id="mc-quiz">Quiz · Spot the bug before the interviewer does</h2>
+
+<Quiz id="mc-infra-quiz" title="Infra builds checkpoint" questions={[
+  {
+    q: 'A KV store implements delete inside a transaction as layer.remove(key). Committed a=1. begin, delete(a), get(a). What happens?',
+    options: ['Returns none, as expected', 'Returns 1: the committed value shows through the empty layer', 'Throws NullPointerException', 'Returns none but corrupts committed'],
+    answer: 1,
+    why: 'The layer has no entry for a, so the read walks on to committed data and finds 1. A delete needs a tombstone that stops the walk.',
+    kind: 'predict',
+  },
+  {
+    q: 'A consumer loop does poll, commit, then process. The process crashes halfway through a batch. What did you build?',
+    options: ['At-least-once', 'Exactly-once', 'At-most-once: the crashed batch is never redelivered', 'Nothing, the commit rolls back automatically'],
+    answer: 2,
+    why: 'The bookmark moved before the work happened, so the unfinished messages are skipped for good. Commit after the work to get at-least-once.',
+    kind: 'failure',
+  },
+  {
+    q: 'Eight producers publish to a partition that is full. Which wait is correct inside append?',
+    options: ['if (full) notFull.await();', 'while (full) { if (timeout over) return null; await }', 'Thread.sleep(10) in a loop with no lock', 'Skip the check and let the list grow'],
+    answer: 1,
+    why: 'The condition must be re-checked after waking (another producer may have taken the space), and the timeout is what turns back-pressure into a loud failure instead of a hang.',
+    kind: 'tradeoff',
+  },
+  {
+    q: 'Retry wraps RateLimit(max 2 per minute) around a channel that is down. One notification is sent. What does the user get?',
+    options: ['Three retries, then a fallback channel', 'The whole minute’s quota burned by one notification, then THROTTLED', 'A single attempt', 'An exception at construction time'],
+    answer: 1,
+    why: 'Each retry is a call into the limiter. Two attempts spend the quota and the third is refused. Put the limiter outside Retry so one notification costs one unit.',
+    kind: 'scenario',
+  },
+]} />
+
+<h2 id="drill-order">Drill order</h2>
+
+You cannot memorise 600 lines, and you do not need to. You need the **skeleton of each** in your fingers and the traps in your mouth. Work in this order, with a timer.
+
+| Session | Time box | What to do | Pass mark |
+|---|---|---|---|
+| 1 | 45 min | KV store, read once, close the page, retype from the diagram | Nested demo passes, tombstone included |
+| 2 | 45 min | KV store again from blank, add TTL, then say the Session split aloud | Done in 45 minutes without peeking |
+| 3 | 60 min | Pub-sub: single partition and single group, then partitions and a second group | Two groups read independently |
+| 4 | 60 min | Pub-sub: commit and rewind, capacity, workers; run it with 4 producer threads | Count in equals count out |
+| 5 | 45 min | Notification service: loop, fallback, render, mute | Fallback demo passes |
+| 6 | 45 min | Notification service: both decorators, the order argument spoken to a wall | You can explain the counting argument in 30 seconds |
+| 7 | 90 min | Pick one of the three at random, full mock with the timing plan, tests last | Working demo by minute 60, tests by 85 |
+
+Two rules for every session. **Say your clarifying questions aloud first**, because the habit of asking is worth more than any single answer. And finish by writing the three tests that would have caught your own bugs; that is what builds the instinct for the trap.
+
+<ChapterDone id="ch-mc-closing" />

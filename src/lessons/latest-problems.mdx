@@ -1,0 +1,582 @@
+---
+title: 'The 2026 set: Six newer questions, each solved by patterns you already own'
+description: 'Speed round on six questions that keep showing up in 2025-26 loops: live auction, live comments, fitness tracking, price tracker, 10-minute grocery delivery and UPI payments. Each one is a remix of the pattern lessons, so you predict the pattern first, then check yourself.'
+module: 13
+order: 3
+minutes: 75
+---
+import PatternHub from '../components/PatternHub.astro';
+import Figure from '../components/Figure.astro';
+import Mermaid from '../components/Mermaid.astro';
+import Reveal from '../components/Reveal.astro';
+import Quiz from '../components/Quiz.astro';
+import ChapterDone from '../components/ChapterDone.astro';
+import LessonProgress from '../components/LessonProgress.astro';
+import RevisionCards from '../components/RevisionCards.astro';
+import { BASE } from '../paths';
+
+<PatternHub
+  pattern="sd-latest-problems"
+  start="how-to-play"
+  logline="Interviewers refresh their question lists every year, but the skeletons do not change. Each of these six new-looking questions is two or three patterns you already know wearing a new product skin. The skill being trained is recognition: name the pattern in the first minute, then spend your time on the one hard part."
+  cast={[]}
+  parts={[
+    { name: 'Warm-up', description: 'How the speed round works.', links: [['how-to-play', 'How to play']] },
+    { name: 'Part One · Contention and realtime', description: 'Two questions where many people want one thing, or one thing is wanted by many.', links: [['auction', 'Live auction'], ['live-comments', 'Live comments']] },
+    { name: 'Part Two · Pipelines and watchers', description: 'Ingest, process, notify.', links: [['strava', 'Fitness tracking'], ['price-tracker', 'Price tracker']] },
+    { name: 'Part Three · Inventory and money', description: 'Scarce stock with a clock, and money with a flaky bank.', links: [['quick-commerce', '10-minute delivery'], ['upi', 'UPI payments']] },
+  ]}
+  extras={[['pattern-map', 'Pattern map'], ['revision', 'Revision cards']]}
+  routes={[
+    { href: '#how-to-play', title: '🎯 Play the speed round', text: 'Predict the pattern, then read' },
+    { href: '#pattern-map', title: '🗺️ Pattern map', text: 'Problem × pattern in one table' },
+    { href: '#revision', title: '🃏 Revision cards', text: 'One flip card set per question' },
+  ]}
+  note="Each chapter takes about 12 minutes. Do the quiz before you read the chapter: a wrong guess followed by the explanation teaches more than reading the answer cold. Links point to the full pattern lesson when you want depth."
+/>
+
+<LessonProgress />
+
+<h2 id="how-to-play">How to play</h2>
+
+Every chapter has the same seven beats, so you build a rhythm:
+
+1. **The hook.** One line of what the interviewer says.
+2. **Spot the pattern.** A quiz. Guess before you read.
+3. **Scope.** Four bullets, said out loud in the first three minutes.
+4. **The one number.** The single estimate that decides the design.
+5. **The sketch.** A small diagram, not an architecture poster.
+6. **The hard part.** The deep dive that separates senior answers.
+7. **The trap, and the 30-second answer.** What not to say, and what to say.
+
+The patterns you will keep meeting, with their full lessons: <a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a>, <a href={`${BASE}sd/lessons/pattern-realtime/`}>Realtime</a>, <a href={`${BASE}sd/lessons/pattern-fanout/`}>Fan-out</a>, <a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a>, <a href={`${BASE}sd/lessons/pattern-async-jobs/`}>Async jobs</a>, <a href={`${BASE}sd/lessons/pattern-partitioning/`}>Partitioning</a>, <a href={`${BASE}sd/lessons/pattern-timeseries/`}>Time series</a>, plus <a href={`${BASE}sd/lessons/caching/`}>Caching</a>, <a href={`${BASE}sd/lessons/queues-streams/`}>Queues and streams</a> and <a href={`${BASE}sd/lessons/estimation/`}>Estimation</a>.
+
+**The Recognition Fear is the real enemy here.** You will not have seen "Strava" before the interview, and that is fine. The goal is to hear "GPS points, leaderboards per segment" and think "time series ingest plus sorted sets plus an async job", the same way you hear "last seat" and think "conditional write".
+
+<ChapterDone id="how-to-play" />
+
+<h2 id="auction">1 · Live auction (eBay-style bidding)</h2>
+
+> **The interviewer leans in:** "Ten thousand people are watching a watch auction that ends in 90 seconds. Everyone is bidding. Whoever has the highest bid when the clock hits zero wins. Design it."
+
+<Quiz id="latest-auction-spot" title="Spot the pattern: auction" questions={[
+  {
+    kind: 'scenario',
+    q: 'Two bidders submit ₹10,500 and ₹10,600 at nearly the same instant, from different app servers. Which pattern decides who is the current highest bidder correctly?',
+    options: [
+      'Contention: one atomic conditional write on the auction row, "set price to X only if X is greater than the current price"',
+      'Fan-out: push each bid to every watcher and let the clients work out the highest one',
+      'Caching: keep the highest bid in Redis and let each app server compare against its local copy',
+    ],
+    answer: 0,
+    why: 'This is read, decide, write again. The check and the change must be one atomic step, or two servers both think they are the highest.',
+    explain: [
+      'Correct. A conditional UPDATE (or a version column) makes the database the single referee. The loser gets zero rows changed and an honest "you were outbid".',
+      'Fan-out is how watchers hear about the result. It does not decide the result, and clients cannot be trusted to referee.',
+      'A local copy is exactly the gap between check and change. Two servers with two copies both say yes.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Place a bid, accepted only if it beats the current highest by the minimum increment.
+- Every watcher sees the new highest bid within about a second (<a href={`${BASE}sd/lessons/pattern-realtime/`}>Realtime</a>).
+- The auction closes at its end time. Exactly one winner, decided once.
+- Not in scope: payment capture, shipping, search. Say so.
+
+**The one number.** Auctions are bursty at the end. Suppose 10,000 watchers and 5% bid in the last 10 seconds, with each bidder trying about twice: `10,000 × 5% × 2 = 1,000 bids / 10 s = 100 bids/s` on ONE auction row. Compare to a global figure of, say, 50,000 live auctions at 1 bid/s each. The global number is boring. The per-auction hot row is the design problem, and it is small enough for one MySQL row lock to handle. Say that: "I do not need a distributed lock for 100 writes per second on one row."
+
+<Figure caption="One referee (the database row), one fan-out path for watchers, one closer.">
+  <Mermaid code={`flowchart LR
+    B[Bidder] --> API[Bid API]
+    API -->|conditional UPDATE| DB[(auctions + bids)]
+    DB --> OB[(outbox)]
+    OB --> PS[Pub/sub per auction]
+    PS --> WS[WebSocket gateways]
+    WS --> W[Watchers]
+    CL[Closer job] -->|status OPEN to CLOSED| DB`} />
+</Figure>
+
+**The hard part: accepting bids and closing at the exact time.**
+
+*Bid acceptance.* One statement, no read first:
+
+```sql
+UPDATE auctions
+   SET highest_bid = :bid, highest_bidder = :user, version = version + 1
+ WHERE id = :id AND status = 'OPEN' AND end_at > NOW(3)
+   AND :bid >= highest_bid + min_increment;
+```
+
+If it changes one row, you won. If it changes zero, you lost (or the auction is closed). Insert the bid into an append-only `bids` table in the same transaction for the audit trail. The rule from <a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a>: put the condition in the write.
+
+*The clock.* "At the exact time" is where candidates slip. Servers disagree on time by tens of milliseconds, so never let each app server judge "is it over?" from its own clock. Use **the database clock** (`NOW(3)` above) as the single time source, and let the same statement check `end_at`. Then a bid at 12:00:00.001 against an `end_at` of 12:00:00.000 is rejected by the same referee that accepts bids. The closer job (a delayed message or a scheduler scanning `end_at <= NOW()`) just flips `OPEN` to `CLOSED` once and publishes "winner = highest_bidder"; because bids check `status = 'OPEN'` and `end_at`, a late bid cannot sneak in even if the closer runs a second late.
+
+*Anti-sniping.* Real auctions extend the deadline by 2 minutes when a bid lands in the last 2 minutes. That is just a conditional update on `end_at` in the same statement. Mention it as a product choice, and note it makes "exact close time" a moving target, which is why the database, not the closer, owns the truth.
+
+*Realtime feed.* Publish accepted bids through an outbox so a crash cannot lose the event (<a href={`${BASE}sd/lessons/queues-streams/`}>Queues and streams</a>), then fan out on a per-auction channel. Under 100 bids/s, send the latest highest bid only (a **snapshot**), not every bid, so slow clients simply skip to the newest.
+
+**The classic trap: "I'll use a distributed lock (Redlock) per auction."** It adds a second system, lease expiry bugs and fencing questions to protect a row that one database statement already protects. Distributed locks earn their place when the critical section spans several systems. Here it spans one row.
+
+<Reveal q="Interviewer: a bidder's phone retries a bid after a timeout. The first attempt had actually succeeded. What happens?">
+
+Bid requests carry an idempotency key (a client-generated UUID per tap). The `bids` table has a UNIQUE index on it. The retry hits the unique key, the server returns the original result ("accepted, you are highest at ₹10,600") instead of failing or double-counting. If in the meantime someone else outbid them, the retry returns the first attempt's recorded outcome, not a fresh evaluation. Same mechanism as payments, covered in the UPI chapter below.
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"A bid is a conditional write on the auction row: set the price only if the new bid beats the current one, the auction is open, and the database clock says we are before the end time. One row at about 100 writes per second is fine for a MySQL row lock, so no distributed lock. Every accepted bid goes into an append-only table and an outbox, which feeds per-auction pub/sub to the WebSocket gateways, sending the latest snapshot only. The clock is the database's, so all servers agree on 'closed'. A closer job flips the status once and announces the winner. Bids carry idempotency keys so retries are harmless."
+
+</Reveal>
+
+<ChapterDone id="auction" />
+
+<h2 id="live-comments">2 · Facebook Live comments</h2>
+
+> **The interviewer leans in:** "A celebrity goes live. Eight million people are watching one video, and comments pour in. Everyone should see new comments appear within a couple of seconds. Design the comment system."
+
+<Quiz id="latest-live-spot" title="Spot the pattern: live comments" questions={[
+  {
+    kind: 'scenario',
+    q: 'One stream has 8 million viewers and 20,000 new comments per second. A naive design sends every comment to every viewer. What is the problem, and what pattern solves it?',
+    options: [
+      'Storage: 20,000 writes per second is too much for a database, so shard the comments table',
+      'Fan-out amplification: 20,000 × 8M is 160 billion deliveries per second, so sample and batch on the way out, and partition viewers across many gateway servers',
+      'Consistency: viewers may see comments in different orders, so use a distributed lock to order them',
+    ],
+    answer: 1,
+    why: 'The write rate is small. The read side multiplies it by the audience size, and no human can read 20,000 comments per second anyway.',
+    explain: [
+      'Writes of 20K/s are easy for a log or Kafka-style stream. Storage is not the bottleneck.',
+      'Correct. The design is about delivery: bound what each viewer receives (sample to maybe 5 to 10 comments per second), batch it, and split viewers across gateways.',
+      'Strict global order is unnecessary, and a lock would throttle the whole system for a problem users do not notice.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Post a comment on a live stream. Show new comments to all current viewers within about 2 seconds.
+- Late joiners see the last 50 or so comments, then live ones. Replay for the recording is a nice extra.
+- Eventual order is fine; a few dropped comments under overload are acceptable. Moderation and spam filtering exist but are out of scope.
+- Say the key choice now: this is **lossy by design** for viewers, **durable** for the record.
+
+**The one number.** Fan-out per second: `20,000 comments/s × 8,000,000 viewers = 1.6 × 10^11 deliveries/s`. Impossible and pointless. A human reads maybe 5 to 10 lines per second on a fast scroll. So the real design input is "what is the maximum useful delivery rate per viewer": say 10 comments/s. Then `8,000,000 × 10 = 8 × 10^7` messages per second across the fleet, and with a gateway holding about 100,000 connections you need `8M / 100K = 80` gateway servers (<a href={`${BASE}sd/lessons/estimation/`}>Estimation</a>). Now the problem is sized.
+
+<Figure caption="Write path is durable and thin; read path is sampled and partitioned.">
+  <Mermaid code={`flowchart LR
+    U[Commenter] --> C[Comment API]
+    C --> M[Spam and rate check]
+    M --> K[(Stream log, partition by stream id)]
+    K --> A[Archive writer]
+    K --> S[Sampler per stream]
+    S --> R[(Redis pub/sub or tier of relays)]
+    R --> G1[Gateway 1..80]
+    G1 --> V[Viewers over WebSocket or SSE]`} />
+</Figure>
+
+**The hard part: fan-out to millions of connections of ONE stream.**
+
+A single pub/sub channel on one Redis node cannot push to 8M sockets. The standard answer is a **tree**: the comment path publishes to the stream's channel; each of the 80 gateways subscribes to it once (80 subscriptions, not 8 million); each gateway then writes to its own 100K local sockets. That is the same hot-key trick as the celebrity in <a href={`${BASE}sd/lessons/pattern-fanout/`}>Fan-out</a>: share one copy across a small fleet and let each member serve its own slice.
+
+Three levers keep it healthy, in order:
+1. **Sample at the source.** A per-stream sampler keeps at most N comments per second for the live view (rank by recency, friend relationship or reactions if you want). Viewers see a flowing stream, the archive keeps everything.
+2. **Batch per tick.** Gateways flush to sockets every 200 to 500 ms with a JSON array, not one frame per comment. This cuts syscalls by an order of magnitude.
+3. **Backpressure per connection.** If a client's send buffer fills (bad network), drop its oldest pending comments rather than queueing without bound. One slow viewer must never slow the fleet.
+
+*Why SSE or WebSocket, not polling?* Polling 8M clients every 2 s is 4M requests per second of mostly empty answers. Push is one open connection each. Comments are one-way (server to viewer), so SSE is enough; commenting itself is a normal HTTP POST. That is a defensible simplification (<a href={`${BASE}sd/lessons/pattern-realtime/`}>Realtime</a>).
+
+*Partitioning.* Key the stream log by `stream_id` so each stream's comments are ordered in one partition. A mega-stream hot partition is fine for 20K/s; if it were 500K/s you would sub-partition by `hash(comment_id) % k` and accept approximate order (<a href={`${BASE}sd/lessons/pattern-partitioning/`}>Partitioning</a>).
+
+*Late joiners.* Keep the last 50 comments per stream in a Redis list (capped with LTRIM). A joiner reads it once, then subscribes. Do this on the gateway, cached for a second, so a join storm does not hit Redis 100K times.
+
+**The classic trap: "Write each comment into every viewer's inbox" (feed-style push).** Eight million viewers means eight million writes per comment, and viewers leave in minutes, so you would be writing to dead inboxes. This is a broadcast, not a feed. Say "broadcast channel, not per-user inbox".
+
+<Reveal q="Interviewer: a gateway crashes with 100K viewers on it. What do they see?">
+
+Their clients reconnect with exponential backoff plus random jitter (otherwise 100K clients return in the same second and knock over the next gateway). The load balancer sends them to other gateways. On reconnect the client passes the last comment id it saw, and the gateway fills the gap from the recent-comments list. Nothing is lost permanently because the stream log is the record. Say "clients are the retry mechanism, the log is the memory".
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"Writes are small, around 20K per second, into a log keyed by stream id; that is the durable record. Reads are the problem, so I would never send every comment to every viewer. A sampler per stream caps live delivery to about 10 comments per second, because people cannot read more. One pub/sub channel feeds about 80 gateway servers, each holding 100K connections, so the channel has 80 subscribers instead of 8 million. Gateways batch every few hundred milliseconds and drop on slow connections. Late joiners get the last 50 from a cached list. Clients reconnect with jittered backoff and catch up from a comment id."
+
+</Reveal>
+
+<ChapterDone id="live-comments" />
+
+<h2 id="strava">3 · Strava / fitness activity tracking</h2>
+
+> **The interviewer leans in:** "Millions of runners and cyclists record rides with GPS watches. After a ride, the app shows the route, stats, and where you ranked on each popular segment. Design it."
+
+<Quiz id="latest-strava-spot" title="Spot the pattern: activity tracking" questions={[
+  {
+    kind: 'scenario',
+    q: 'A 2-hour ride uploads 7,200 GPS points. The app must compute your time on every popular segment you crossed and update the leaderboards. Where should that computation run?',
+    options: [
+      'Synchronously inside the upload request, so the user sees segment results the moment the upload returns',
+      'In an async worker consuming from a queue, with the raw upload stored first and an activity status the app can poll',
+      'On the phone, which then sends only the results, so the server does no heavy work',
+    ],
+    answer: 1,
+    why: 'Matching GPS tracks to segments is CPU-heavy, retryable, and the user does not need it in the same second. That shape is the async jobs pattern.',
+    explain: [
+      'A slow request ties up app servers, times out on weak mobile networks, and has no retry if it crashes halfway.',
+      'Correct. Save the raw file durably, acknowledge the upload fast, process from a queue, and show "processing" then results. Reprocessing later (a better matcher) is also free.',
+      'Never trust clients for leaderboard results: they can cheat, and a bug in an old app version would be baked into history.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Upload an activity (a GPX or binary stream of timestamped GPS points) from a watch or phone; may arrive hours late, offline.
+- Compute distance, pace, elevation and match against **segments** (named stretches of road).
+- Per-segment leaderboards (all time, this year, friends); show your rank.
+- Not in scope: social feed (fan-out lesson), maps tiles, training plans.
+
+**The one number.** Ingest is smaller than it sounds: `50M users × 1 activity per day on peak days ÷ 10^5 s/day ≈ 500 uploads/s` average, say 1,500/s peak. Each is about `7,200 points × 40 bytes ≈ 300 KB`, so about `1,500 × 300 KB = 450 MB/s` at peak, and `~ 15 TB/day` at 50M activities. That points at blob storage for raw files and a small metadata row in MySQL, not a row per GPS point in a relational table.
+
+<Figure caption="Raw upload is stored and acknowledged fast. Everything expensive runs behind a queue.">
+  <Mermaid code={`flowchart LR
+    D[Watch / phone] -->|upload| API[Upload API]
+    API --> OBJ[(Object store: raw track)]
+    API --> META[(MySQL: activity row, status=PROCESSING)]
+    API --> Q[[Queue: activity_id]]
+    Q --> W[Workers: clean, stats, segment match]
+    W --> TS[(Time-series store: points)]
+    W --> LB[(Leaderboards: sorted sets per segment)]
+    W --> META2[(status=DONE)]`} />
+</Figure>
+
+**The hard part: segment matching and leaderboards at scale.**
+
+*Segment matching without checking every segment.* A naive loop compares your 7,200 points against 10 million segments. Instead, index segments geospatially: each segment is stored by the **geohash (or H3 cell) of its path**, as in <a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a>. For one activity: (1) compute the set of cells the route touches (a few hundred), (2) look up the candidate segments in those cells, (3) for each candidate, check that the route passes through both the start and end gates within a tolerance (say 20 m) in order, and take the timestamps. Candidates drop from millions to dozens. That is the whole trick; say it out loud.
+
+*Leaderboards.* Per segment, keep a Redis sorted set `seg:{id}` with member `user_id` and score = best elapsed seconds. Update with a "keep only if better" step (a small Lua script, or `ZADD LT`). Rank is `ZRANK` in O(log n). Source of truth is a table in MySQL of `(segment_id, user_id, best_time, activity_id)` so Redis can be rebuilt. Hot segments (a famous climb with a million efforts) are fine: one sorted set handles millions of members. Friends-only boards: take the user's friend list, `ZMSCORE` their friends, sort in the app (a few hundred entries).
+
+*Time series for the raw points.* If you must query points (heat maps, re-matching), store them in a time-series layout keyed by `(activity_id, ts)` so a whole activity is one contiguous read, and downsample old ones (<a href={`${BASE}sd/lessons/pattern-timeseries/`}>Time series</a>). Most reads only need the polyline, which you store pre-simplified on the activity row for the map.
+
+*Late and duplicate uploads.* The activity id is a client-generated UUID, so a retried upload is idempotent. A ride uploaded three days late is processed in order of arrival, but leaderboard "best time" updates are commutative (keep the minimum), so order does not matter. That commutativity is what lets many workers run in parallel without locks.
+
+*Reprocessing.* Raw files are the source of truth. When you improve GPS smoothing, enqueue all activities again. This is a strong reason not to compute on the phone.
+
+**The classic trap: store every GPS point as a MySQL row and compute segments with SQL joins.** 15 TB a day of points in a relational table dies on index maintenance. Blob for raw, time-series for queries, rows for metadata.
+
+<Reveal q="Interviewer: someone uploads a fake ride at 200 km/h on a bike. What stops them taking the top spot?">
+
+A validation step in the worker, before any leaderboard write: reject physically impossible speed or acceleration between points, GPS jumps (teleporting), and device-less manual entries; flag borderline ones for review rather than publish. The leaderboard row stores `activity_id`, so a flagged activity can be removed and the segment board repaired from the table. This is also a good reason the worker, not the client, computes rank.
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"Upload goes to object storage and an activity row marked PROCESSING, then I acknowledge and enqueue the activity id. Workers clean the track, compute stats, and match segments by looking up candidate segments by geohash cell, then verifying start and end gates in order. Results update per-segment sorted sets in Redis, with MySQL as the rebuildable source. Everything is idempotent via a client-generated activity id, and best-time updates are commutative so many workers can run in parallel. Raw files are kept for reprocessing."
+
+</Reveal>
+
+<ChapterDone id="strava" />
+
+<h2 id="price-tracker">4 · Price tracker (CamelCamelCamel-style)</h2>
+
+> **The interviewer leans in:** "Users paste a product link and say 'tell me when this drops below ₹2,000'. Track hundreds of millions of products across many shops. Design it."
+
+<Quiz id="latest-price-spot" title="Spot the pattern: price tracker" questions={[
+  {
+    kind: 'scenario',
+    q: '300 million products exist, but only a small share have any user watching them. How should the crawler decide what to fetch and how often?',
+    options: [
+      'Crawl everything every hour, since storage is cheap and freshness is the product',
+      'Schedule by value: products with active watchers and recent price changes get frequent crawls; others get rare ones, using a priority queue with per-site politeness limits',
+      'Let the shops push their prices to us through webhooks, so there is no crawling',
+    ],
+    answer: 1,
+    why: 'Politeness and cost make crawl budget the scarce thing. Spend it where a change would matter to someone.',
+    explain: [
+      '300M per hour is 83,000 fetches per second, and shops will block you long before that.',
+      'Correct. This is the web crawler URL frontier with a value-based priority. Politeness limits (requests per second per domain) bound the rest.',
+      'Most shops will not integrate with a third-party tracker. Affiliate feeds help for a few, but you cannot depend on it.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Add a product by URL; the system tracks its price history and shows a chart.
+- Users set alerts (target price, or any drop). Notify by push or email within minutes of the change.
+- Crawl politely: respect `robots.txt` and rate limits; handle layout changes and blocks.
+- Out of scope: product search and recommendations (<a href={`${BASE}sd/lessons/search/`}>Search</a>).
+
+**The one number.** Say `5M products have at least one watcher`, and you want each re-checked on average every 6 hours: `5M ÷ 21,600 s ≈ 230 fetches/s`. That is small, which is the insight: the system is not big on crawl volume, it is **big on politeness and correctness**. By domain it is lumpy: one giant shop may hold 40% of your products, so `~92 fetches/s` against ONE host, which the host will not allow. The per-domain limit, not total throughput, sets your freshness. Do the arithmetic aloud.
+
+<Figure caption="A frontier with priorities, polite fetchers, change detection, then fan-out to the users who care.">
+  <Mermaid code={`flowchart LR
+    SCH[Scheduler: next_fetch_at by priority] --> FR[(Frontier: per-domain queues)]
+    FR --> F[Fetchers: rate limit per domain]
+    F --> P[Parser per shop]
+    P --> CD{Price changed?}
+    CD -->|no| SCH
+    CD -->|yes| H[(Price history, append-only)]
+    H --> A[Alert matcher]
+    A --> N[[Notification queue]]
+    N --> U[Users]`} />
+</Figure>
+
+**The hard part: change detection and alert fan-out, without re-notifying.**
+
+*Scheduling.* Each tracked product has `next_fetch_at`. A scheduler picks due rows, ordered by priority (more watchers, recent volatility and nearness to a user's target price give a shorter interval) and puts them on **per-domain queues**. The fetcher pool takes from a domain queue at that domain's allowed rate (a token bucket per domain from <a href={`${BASE}sd/lessons/rate-limiter/`}>Rate limiter</a>). This is the URL frontier from <a href={`${BASE}sd/lessons/pattern-async-jobs/`}>Async jobs</a> with a value-based priority on top.
+
+*Detecting a change cheaply.* Store `last_price` and a `content_hash` of the price region on the product row. After each fetch, compare; if unchanged, only bump `next_fetch_at` (with a longer backoff for stable products). Only a changed price appends to the history table and goes on to alerts. Most fetches therefore end with no write at all.
+
+*Alert matching.* When product P drops to X, you need all alerts for P with `target >= X` that have not fired. Index alerts by `(product_id, target_price)`, so it is a range scan, not a scan of everyone. Mark the alert fired in the same transaction as publishing to the notification queue (outbox) so a retry does not double-send, and use hysteresis: re-arm only after the price rises above the target again. For a very popular product with 200,000 watchers, that scan produces a fan-out burst, handled exactly like a push batch in <a href={`${BASE}sd/lessons/pattern-fanout/`}>Fan-out</a>: chunk into batches of 1,000 and let workers drain them.
+
+*When parsers break.* Shops redesign pages. Track a per-shop parse success rate; if it falls under, say, 95%, stop writing price changes for that shop and page an engineer, rather than recording a wave of "price dropped to ₹0". A sanity check (a price changed by more than 70% in one fetch is suspicious: re-fetch before alerting) saves users from false alerts and you from lost trust.
+
+*Being blocked.* Rotate egress IPs responsibly, back off on 429/403, and prefer official feeds and affiliate APIs where available. Say you would respect the site's terms; an interviewer notices when you do.
+
+**The classic trap: "Fetch every product on a fixed cron schedule."** It wastes budget on products nobody watches and starves the ones where a price move would delight someone. Frontier plus priority beats cron.
+
+<Reveal q="Interviewer: a product's price flips between ₹1,999 and ₹2,100 every 30 minutes. Users get spammed. Fix it.">
+
+Add hysteresis and a cooldown to alerts: an alert fires once, then is disarmed until the price rises above target by a margin (say 5%) or a cool-down such as 24 hours passes. For users who want every drop, offer a daily digest instead of instant messages. Hot flapping products can also be deprioritised in the crawl schedule since their value per fetch is low.
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"Only watched products are crawled, roughly 5M of them at a 6-hour average, about 230 fetches per second, so the constraint is per-domain politeness, not throughput. A scheduler keeps next_fetch_at by priority and feeds per-domain queues drained at each site's allowed rate. After a fetch I compare the price hash, and only changes append to price history. Alerts are indexed by product and target, matched with a range scan, marked fired atomically with an outbox publish, and re-armed with hysteresis. Notifications fan out in batches. Parse-failure rate and sanity checks protect users from false drops."
+
+</Reveal>
+
+<ChapterDone id="price-tracker" />
+
+<h2 id="quick-commerce">5 · 10-minute grocery delivery (Blinkit / Zepto)</h2>
+
+> **The interviewer leans in:** "A customer opens the app and sees 'delivery in 9 minutes'. They add the last two cartons of milk from the nearby dark store and pay. Design it so the milk is never sold twice and the promise is believable."
+
+<Quiz id="latest-quick-spot" title="Spot the pattern: quick commerce" questions={[
+  {
+    kind: 'scenario',
+    q: 'Two customers in the same neighbourhood both add the last carton of milk to their carts at the same time. Which statement is the right design?',
+    options: [
+      'Show stock from a cache and decrement it in the database when the order is placed; occasional oversell is fine',
+      'Reserve stock with a conditional decrement per dark store and item at checkout (hold for a few minutes), then confirm on payment or release on timeout',
+      'Lock the entire dark store inventory table while any order is processed, to be safe',
+    ],
+    answer: 1,
+    why: 'Scarce stock plus concurrent buyers is the contention pattern. Hold, then confirm or release, same shape as a Ticketmaster seat.',
+    explain: [
+      'A cached read hides the race. Cache is fine for browsing counts, but the decrement must be atomic and conditional. For 10-minute promises, overselling a promised item breaks the product, not just a report.',
+      'Correct. `UPDATE stock SET qty = qty - 1, held = held + 1 WHERE store=? AND sku=? AND qty >= 1`. Release on timeout. Items are many, orders are many, but one row per (store, sku) is a tiny critical section.',
+      'A table lock serialises every order in the store, and a store has hundreds of orders per minute at peak. Row-level conditional writes keep them parallel.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Customer location maps to **one serving dark store** (a small warehouse), or none if unserviceable.
+- Show only in-stock items at that store, with a delivery estimate.
+- Place order: reserve stock, pay, assign a picker and a rider, track delivery.
+- Out of scope: demand forecasting and replenishment (mention only).
+
+**The one number.** Orders per dark store: say 30 stores per city, 600 orders per store per day, with 40% of those in a 3-hour evening peak: `600 × 0.4 = 240 orders / 10,800 s ≈ 1 order per 45 s` per store. That is nothing for a database. The system is hard because of **time** (a 10-minute promise) and **correctness** (a stock-out is a cancelled order and a sad customer), not throughput. Contention is per `(store, sku)` row, and a viral item (say, ice cream on a hot night) may see a few writes per second on one row: fine for MySQL.
+
+<Figure caption="Location decides the store; the store's inventory is the scarce thing; riders are a matching problem.">
+  <Mermaid code={`flowchart LR
+    C[Customer app] --> SV[Serviceability: location to store]
+    SV --> CAT[Catalog + stock snapshot from cache]
+    C --> CO[Checkout]
+    CO -->|conditional decrement| INV[(Inventory: store, sku)]
+    CO --> PAY[Payment]
+    PAY --> ORD[Order state machine]
+    ORD --> PK[Picker app]
+    ORD --> DP[Dispatch: nearest free rider]
+    DP --> R[Rider app]`} />
+</Figure>
+
+**The hard part: a believable promise (serviceability) and not overselling (inventory).**
+
+*Serviceability.* Convert the customer's lat/long to an H3 or geohash cell and look up the store that covers it (<a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a>). Coverage is a precomputed map from cell to store, refreshed when a store changes its radius. The straight-line distance is not the point; a **time-based** check is: `pick_time + rider_wait + travel_time ≤ 10 min`. Estimate with live store load (open pick tasks) and rider supply. When the store is busy or there are no riders, the app should stretch the promise ("15 min") or stop serving that cell. Dynamic serviceability is the senior touch: say the promise is **computed, not static**.
+
+*Inventory without overselling.* Browsing shows a cached stock count, slightly stale and that is fine (<a href={`${BASE}sd/lessons/caching/`}>Caching</a>). Checkout is different:
+
+```sql
+UPDATE store_stock SET available = available - :q, held = held + :q
+ WHERE store_id = :s AND sku = :k AND available >= :q;   -- 0 rows = out of stock
+```
+
+For a multi-item cart, run all decrements in one transaction in **a fixed order (sorted by sku)**, so two carts that both contain milk and bread cannot deadlock each other (the lock-ordering rule in <a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a>). Holds expire after about 5 minutes via a sweeper, which adds back to `available`. Payment success confirms the hold; failure releases it. On any partial shortage, tell the user which item dropped out and let them choose.
+
+*Physical truth versus system truth.* Dark-store shelves drift from the database (damaged, misplaced items). The picker app reports "not found", which triggers a substitution or refund flow and decrements stock to correct the count; periodic cycle counts reconcile. Naming this shows you know software inventory is a model of a physical world.
+
+*Slot and rider assignment.* When an order is confirmed, assign a rider by nearest idle rider to the store (a geospatial query on live locations, as in <a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a>), offered with a timeout; if declined, offer to the next. Batch two nearby orders onto one rider when the second can still meet its promise. Assignment is another conditional write: `UPDATE riders SET status='ASSIGNED' WHERE id=? AND status='IDLE'`, so two orders never take the same rider.
+
+**The classic trap: designing one global inventory.** Stock exists per dark store, not per city. If your table key is only `sku`, you cannot promise anything. Key everything by `(store_id, sku)`, and note it also partitions the data naturally (<a href={`${BASE}sd/lessons/pattern-partitioning/`}>Partitioning</a>): shard by store.
+
+<Reveal q="Interviewer: it is raining. Order volume triples and riders drop by half. What should the system do?">
+
+Degrade the promise before it breaks: compute serviceability from live load so the app shows 18 minutes, or temporarily shrinks the serviceable radius of the busiest stores, or caps new orders per store per minute (admission control). Stretching honestly beats cancelling orders after payment. Also prioritise orders already picked over new ones, and pre-pack popular combinations. The key sentence: "I would rather say no early than yes and fail."
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"Location maps to a store through a precomputed cell-to-store map, but serviceability is a live time budget: pick time plus rider wait plus travel must fit the promise, otherwise I stretch it or refuse. Stock is keyed by store and sku. Browsing uses cached counts, checkout uses a conditional decrement in one transaction with items sorted to avoid deadlocks, and a hold expires in about five minutes unless payment confirms it. Picker 'not found' events correct the count. Riders are assigned by nearest idle with a conditional status update, optionally batching two nearby orders."
+
+</Reveal>
+
+<ChapterDone id="quick-commerce" />
+
+<h2 id="upi">6 · UPI-style peer-to-peer payments</h2>
+
+> **The interviewer leans in:** "Priya taps 'Pay ₹500' to Rahul. The bank takes 20 seconds, then the connection drops. What does Priya see, and how do you make sure no one loses money?"
+
+<Quiz id="latest-upi-spot" title="Spot the pattern: UPI payments" questions={[
+  {
+    kind: 'scenario',
+    q: 'The call to the remitter bank times out after 30 seconds. You do not know if the debit happened. What should the system do?',
+    options: [
+      'Mark the payment failed and let Priya try again, since a timeout means the bank did not respond',
+      'Mark the payment PENDING (unknown), then resolve it by asking the bank for the status of that transaction id until it answers, and reconcile daily with settlement files',
+      'Retry the debit immediately with a new transaction id until it succeeds',
+    ],
+    answer: 1,
+    why: 'A timeout is not a failure; it is a missing answer. The design must model "unknown" as a real state and resolve it by inquiry.',
+    explain: [
+      'If the bank had in fact debited, Priya loses money and may pay twice on retry. Failure must be confirmed, not assumed.',
+      'Correct. A state machine with PENDING, a status-inquiry (check) call by the original id, and end-of-day reconciliation against the bank file is the standard shape.',
+      'A new id means a new transaction, so a double debit is likely. Retries must reuse the same idempotency key.',
+    ],
+  },
+]} />
+
+**Scope, in four bullets**
+- Pay by UPI id or phone number: resolve the receiver, debit the sender's bank, credit the receiver's bank, tell both.
+- Strong guarantees: never lose money, never double-charge, always converge to one final state.
+- Two banks plus a switch (the payment network). We design our PSP app and its ledger and talk to banks through the switch.
+- Out of scope: KYC, fraud scoring (name it, skip it), card payments.
+
+**The one number.** Volume is large across the country but modest for one PSP app: say `20M payments/day ÷ 10^5 s ≈ 200 TPS` average, with peaks of 5 to 10x (festival nights): `~2,000 TPS`. A sharded MySQL handles that with room. The number that matters most is not TPS but **the timeout window**: if bank calls take up to 30 s and you handle 2,000 TPS, you have `2,000 × 30 = 60,000` in-flight payments at any time. That is why payment state must live in a **database, not in threads waiting on HTTP calls**.
+
+<Figure caption="The payment is a state machine. Every arrow is a durable write BEFORE the next external call.">
+  <Mermaid code={`stateDiagram-v2
+    [*] --> INITIATED
+    INITIATED --> DEBIT_SENT: write then call remitter bank
+    DEBIT_SENT --> DEBITED: bank says success
+    DEBIT_SENT --> FAILED: bank says definite failure
+    DEBIT_SENT --> PENDING: timeout / unknown
+    PENDING --> DEBITED: status check says success
+    PENDING --> FAILED: status check says failed
+    DEBITED --> CREDIT_SENT
+    CREDIT_SENT --> SUCCESS: beneficiary bank credited
+    CREDIT_SENT --> REVERSAL_DUE: credit failed
+    REVERSAL_DUE --> REVERSED: refund to sender
+    SUCCESS --> [*]
+    FAILED --> [*]
+    REVERSED --> [*]`} />
+</Figure>
+
+**The hard part: exactly-once effect over an unreliable network.**
+
+*Idempotency at the front door.* The app generates a `payment_id` (UUID) per tap. The server inserts the payment row with a UNIQUE key on it. A retried HTTP call hits the unique constraint and returns the stored state, not a second payment. Store a hash of the request body too: the same key with a different amount is a client bug, so reject it with a 409 (<a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a> idempotency chapter).
+
+*Write first, then call.* Persist the intent (`INITIATED`) before talking to any bank, and persist each response after. If your server crashes mid-call, a recovery job finds payments stuck in `DEBIT_SENT` or `PENDING` older than N seconds and runs the **status inquiry** against the bank using the same transaction reference. The bank API itself is idempotent on that reference, so even a repeated "debit" cannot debit twice. Never create a new reference for a retry.
+
+*A ledger, not a balance column.* Money movement is recorded as double-entry lines: debit `sender_account`, credit `rahul_pending`/`suspense`, then credit `receiver` on success. Rows are append-only, a transfer's lines sum to zero, and you never UPDATE or DELETE them. A reversal is a new pair of lines, not an edit. Balances are derived (or cached and rebuildable). This is what lets an auditor, and you at 3 a.m., answer "where is this ₹500?".
+
+*Reconciliation.* The bank and switch send settlement files each day (or cycle). A reconciliation job compares your ledger with those files, matching by transaction reference, and sorts out three buckets: matched, **we say success, bank says no** (reverse), and **bank says success, we say no** (credit and fix). Mismatches go to a manual review queue with dashboards. This job is the safety net that makes "eventually correct" real, and mentioning it is a clear senior signal.
+
+*Concurrency on balances.* If you hold wallet balances yourself, guard debits with a conditional update `balance = balance - :amt WHERE balance >= :amt`. For bank-account debits the bank is the referee, which is the strongest argument for not duplicating its balance logic.
+
+*What the user sees.* Priya sees "Processing" and then a final state by push notification; the app polls the payment id. A pending payment must say plainly "money is safe; if it fails it is returned within X". Honest status beats a spinner.
+
+**The classic trap: "Use a distributed transaction (two-phase commit) across both banks."** You do not control those banks, they will not hold your locks, and 2PC blocks on coordinator failure. The real-world answer is a state machine plus idempotent calls plus reconciliation (a saga with compensating reversals), not atomic commit.
+
+<Reveal q="Interviewer: your server sent the debit, then crashed before saving the answer. The bank did debit. What prevents a double debit when the recovery job runs?">
+
+The recovery job does not re-send the debit as new. It reads the payment row, sees `DEBIT_SENT` with reference R, and calls the bank's status API for R. If the bank says debited, the job moves the row to `DEBITED` and carries on. If the bank has no record, the job either retries the debit with the SAME reference R (the bank dedups on it) or marks FAILED, per the bank's documented behaviour. The reference, created once and stored before the first call, is the thread that ties every retry to one intent.
+
+</Reveal>
+
+<Reveal q="Say it out loud: the 30-second answer">
+
+"Each tap carries a client payment id with a unique constraint, so retries return the stored state. The payment is a state machine in the database: I write the intent, then call the bank, then write the answer, and a timeout is PENDING, not failed. A recovery job resolves PENDING by status inquiry with the same bank reference, never a new one. Money is recorded in an append-only double-entry ledger, with reversals as new entries. A daily reconciliation against settlement files catches the leftovers. I would not use 2PC across banks; it is a saga with compensations."
+
+</Reveal>
+
+<ChapterDone id="upi" />
+
+<h2 id="pattern-map">Pattern map: six questions, nine patterns</h2>
+
+Read across a row to see what to say; read down a column to see how often a pattern repeats. If you can fill this table from memory, you can face an unseen question.
+
+| Problem | Contention | Realtime | Fan-out | Geospatial | Async jobs | Partitioning | Time series | Caching | Queues |
+|---|---|---|---|---|---|---|---|---|---|
+| Live auction | **hard part** | feed | watchers | | closer job | by auction | | snapshot | outbox |
+| Live comments | | **hard part** | **broadcast tree** | | | by stream | | recent list | stream log |
+| Fitness tracking | rank updates | | friends board | segment index | **hard part** | by activity | GPS points | | upload queue |
+| Price tracker | alert fired once | | **alert burst** | | **crawl frontier** | by domain | price history | | notification queue |
+| 10-min delivery | **stock holds** | rider status | | **serviceability** | hold sweeper | by store | | stock counts | order events |
+| UPI payments | **idempotency, ledger** | status push | | | recovery + recon | by account | | | retries, DLQ |
+
+**Four sentences that carry over to unseen questions:**
+1. "Many actors, one scarce thing" means a conditional write in the database, before any lock service.
+2. "One thing, many listeners" means a broadcast channel with sampling, not per-user inboxes.
+3. "Slow, retryable, not needed this second" means store first, queue, and process asynchronously and idempotently.
+4. "A call that may silently fail" means model UNKNOWN as a state and resolve it by inquiry and reconciliation.
+
+<Quiz id="latest-final-mix" title="Mixed round: which question is this?" questions={[
+  {
+    kind: 'scenario',
+    q: 'A flash sale app sells 500 limited sneakers to 300,000 people in 60 seconds. It needs a fair queue and no overselling. Which of today\'s chapters is it closest to, and what is the extra piece?',
+    options: [
+      'Live comments: broadcast and sample, because there are many viewers',
+      'Quick commerce: conditional stock decrement with a hold and expiry, plus a waiting room in front to flatten the burst',
+      'Price tracker: crawl and alert, because buyers want to know when it opens',
+    ],
+    answer: 1,
+    why: 'Scarce stock under concurrent buyers is the hold-and-confirm shape. The burst of 300K needs admission control, which is the waiting room from the Contention lesson.',
+    explain: [
+      'Broadcast helps with showing the countdown or sold-out state, but it does not decide who gets a pair.',
+      'Correct. Same mechanism as the dark-store milk carton, with a queue token in front.',
+      'Notifications are a side feature. The core risk is oversell.',
+    ],
+  },
+  {
+    kind: 'tradeoff',
+    q: 'Which statement about "unknown" outcomes is the most senior?',
+    options: [
+      'Retry until the other system answers; eventually it must respond',
+      'Make unknown an explicit state with a resolution path (status inquiry plus reconciliation) and keep the same idempotency reference on every retry',
+      'Avoid the problem by making the external call synchronous with a long timeout',
+    ],
+    answer: 1,
+    why: 'You cannot remove uncertainty, only manage it. Explicit state, inquiry and reconciliation turn it into a bounded, observable process.',
+    explain: [
+      'Blind retries without a stable reference are how double charges happen, and some failures never answer.',
+      'Correct. This is the idea underneath payments, but also job schedulers and webhooks.',
+      'A long timeout ties up threads, and it still ends in "unknown" when it expires.',
+    ],
+  },
+]} />
+
+<ChapterDone id="pattern-map" />
+
+<h2 id="revision">Revision cards</h2>
+
+<RevisionCards id="latest-problems-cards" cards={[
+  { front: 'Auction: how do you accept a bid correctly under races?', back: 'One conditional UPDATE: set price only if the bid beats current highest plus increment, status is OPEN, and the database clock is before end_at. Zero rows changed means you lost. About 100 bids/s on one row needs no distributed lock.' },
+  { front: 'Auction: who owns "the auction is over"?', back: 'The database clock inside the same statement as the bid, not app-server clocks. The closer job just flips the status once and announces the winner. Anti-sniping extension is a conditional update on end_at.' },
+  { front: 'Live comments: why not send every comment to every viewer?', back: '20,000 comments/s times 8M viewers is 1.6e11 deliveries/s, and nobody reads that fast. Sample to about 10/s per viewer, batch every few hundred ms, drop on slow connections.' },
+  { front: 'Live comments: how do 8M connections get one channel?', back: 'About 80 gateways each hold 100K sockets and subscribe to the stream channel once, so the channel has 80 subscribers. Broadcast tree, not per-user inbox.' },
+  { front: 'Fitness tracking: where does the heavy work run, and why?', back: 'In async workers behind a queue. Store the raw file first, acknowledge, process later. It is CPU heavy, retryable and reprocessable. Never trust the client for ranks.' },
+  { front: 'Fitness tracking: how are segments matched without checking all of them?', back: 'Index segments by geohash/H3 cell. Take the cells the route touches, fetch candidate segments, verify start and end gates in order. Millions become dozens.' },
+  { front: 'Price tracker: what is the real constraint?', back: 'Per-domain politeness, not total throughput. 5M watched products every 6 h is only about 230 fetches/s, but one big shop may allow far less. Per-domain queues and token buckets.' },
+  { front: 'Price tracker: how do you avoid duplicate or flapping alerts?', back: 'Mark the alert fired atomically with the outbox publish, re-arm only after the price rises above target by a margin or a cooldown, and offer a digest for flappers.' },
+  { front: '10-minute delivery: how do you prevent overselling the last carton?', back: 'Conditional decrement per (store, sku): available = available - q WHERE available >= q, with a hold that expires in about 5 minutes. Multi-item carts decrement in sorted order to avoid deadlocks.' },
+  { front: '10-minute delivery: what is serviceability really?', back: 'A live time budget: pick time + rider wait + travel must fit the promise. Stretch it or stop serving the cell under load. The promise is computed, not static.' },
+  { front: 'UPI: what do you do on a bank timeout?', back: 'Mark PENDING, never FAILED. Resolve by status inquiry using the SAME bank reference, then reconcile daily with settlement files. A new reference would double-debit.' },
+  { front: 'UPI: why a ledger and not a balance column?', back: 'Append-only double-entry lines that sum to zero. Reversals are new entries. You can always answer where the money is, and balances are rebuildable.' },
+  { front: 'Which single sentence handles all six?', back: 'Name the scarce or hot thing, put the decision in one atomic place, make every retry harmless, and model uncertainty as an explicit state.' },
+]} />
+
+<ChapterDone id="revision" />

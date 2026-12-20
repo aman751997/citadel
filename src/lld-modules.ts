@@ -36,4 +36,11 @@ export const LLD_MODULES: LldModule[] = [
     tagline:
       'The 90-minute protocol, what graders actually score, and the classic-problem canon with a full worked walkthrough.',
   },
+  {
+    id: 5,
+    icon: '🛠️',
+    title: 'The 2026 Machine-Coding Set',
+    tagline:
+      'Nine more rounds, fully worked in tested Java: games and a task scheduler, a KV store, a pub-sub queue and notifications, then a wallet, an order book and cab booking.',
+  },
 ];

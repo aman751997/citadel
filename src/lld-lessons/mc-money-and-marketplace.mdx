@@ -1,0 +1,1019 @@
+---
+title: 'Machine Coding: Money and Marketplace'
+description: 'Three worked machine-coding answers you can type by hand in a 90-minute round: a digital wallet (paise, idempotency keys, a zero-sum ledger, deadlock-free transfers), a stock-exchange order book (price-time priority, partial fills) and cab booking (nearest-driver Strategy, ride state machine, one driver per ride under concurrency). Each has requirements, find-the-classes, diagram, tested Java, the trap, the minute-60 follow-up and a minute-by-minute plan.'
+module: 5
+order: 3
+minutes: 120
+---
+import PatternHub from '../components/PatternHub.astro';
+import Figure from '../components/Figure.astro';
+import Mermaid from '../components/Mermaid.astro';
+import Reveal from '../components/Reveal.astro';
+import HintLadder from '../components/HintLadder.astro';
+import Quiz from '../components/Quiz.astro';
+import RevisionCards from '../components/RevisionCards.astro';
+import ChapterDone from '../components/ChapterDone.astro';
+import LessonProgress from '../components/LessonProgress.astro';
+import MockInterview from '../components/MockInterview.astro';
+import { turn } from '../data/lld/labels';
+import { BASE } from '../paths';
+
+<PatternHub
+  pattern="lld-money-and-marketplace"
+  start="prologue"
+  logline="Three problems where the interviewer is really checking one thing: when two requests collide, does your code stay correct? A wallet (money must never appear or vanish), an order book (the best price must always win, oldest first) and a cab dispatcher (one driver, one ride)."
+  cast={[]}
+  parts={[
+    { name: 'Part One · Money that never leaks', description: 'Paise as long, idempotency keys, a ledger that sums to zero, locks taken in id order.', links: [['prologue', 'Why these three'], ['wallet', '1 · Digital wallet']] },
+    { name: 'Part Two · Best price first', description: 'A TreeMap of queues per side: price-time priority, partial fills, cancel by id.', links: [['order-book', '2 · Stock exchange order book']] },
+    { name: 'Part Three · One driver, one ride', description: 'A Strategy for matching, a state machine for the ride, one atomic claim for the driver.', links: [['cab', '3 · Cab booking']] },
+    { name: 'Part Four · All three together', description: 'The side-by-side table, a quiz, and the order to drill them in.', links: [['comparison', 'Three problems side by side'], ['quiz', 'Quiz'], ['drill-order', 'Drill order']] },
+  ]}
+  extensions={[['wallet-follow-up', 'Scheduled and split payments'], ['book-follow-up', 'Stop orders and IOC'], ['cab-follow-up', 'Rating-based matching']]}
+  extras={[['comparison', 'Side by side'], ['drill-order', 'Drill order']]}
+  routes={[
+    { href: '#prologue', title: 'Start with the idea', text: 'What these three problems have in common, and how to use this page' },
+    { href: '#wallet', title: 'Jump to the wallet', text: 'The most common of the three in Indian fintech rounds' },
+    { href: '#drill-order', title: 'Drill order', text: 'Which to type first and how long to give each' },
+  ]}
+  note="Every Java block on this page compiles and is tested, including real-thread runs: concurrent transfers that must keep the total constant and never deadlock, an order book checked against its own invariants, and cab requests racing for one driver. Do one problem per sitting and type it from the timing plan, not from a copy."
+/>
+
+<LessonProgress />
+
+<h2 id="prologue">Introduction · Why these three</h2>
+
+In a payments, trading or mobility company, the machine-coding round is rarely about patterns. It is about **what happens when two things hit your code at the same moment**. Two transfers from one wallet. Two buy orders at the same price. Two riders and one driver.
+
+If you build a clean class diagram but your code lets both riders have the driver, you fail the round. If your code is a mess but it handles the collision correctly and you can say why, you usually pass. This page trains the second kind of answer.
+
+| Problem | The collision | The one-line answer |
+|---|---|---|
+| Wallet | Money moves between two accounts while other moves are in flight | Lock both accounts in a fixed order; write two ledger rows that cancel out |
+| Order book | Many orders want the same price level | One lock per book; best price first, oldest first inside a price |
+| Cab booking | Two riders want one driver | One atomic status change (compare-and-set) decides the winner |
+
+Each chapter walks the same road: the interviewer's hook, the questions you should ask, finding the classes yourself, the diagram, full Java that you could type in 60 to 70 minutes, a demo, the trap, the follow-up they will ask at minute 60, and a timing plan. If you have not read the 90-minute protocol and the five moves (cut, owner, seam, claim, clock), skim <a href={`${BASE}lld/lessons/machine-coding-protocol/`}>the protocol</a> and the skeleton chapter of <a href={`${BASE}lld/lessons/classic-problems/`}>the classic problems</a> first. The thread-safety tools used here are in <a href={`${BASE}lld/lessons/concurrency-for-lld/`}>concurrency for LLD</a>.
+
+**Rule for all three:** money, prices and quantities are `long`. Never `double`. Rupees are stored as paise, so ₹120.50 is `12050`.
+
+<h2 id="wallet">Chapter 1 · Digital wallet (Paytm / PhonePe style)</h2>
+
+**The hook.** The interviewer says: *"Design a wallet. Users add money, send money to each other, and see their history. Two transfers can happen at the same time. The mobile app retries when the network is bad."*
+
+Hear the three traps in that sentence. "At the same time" means locks and deadlocks. "Retries" means the same request may arrive twice and must not move money twice. "History" means you need a ledger, not just a balance.
+
+<h3 id="wallet-requirements">Requirements and the questions to ask</h3>
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| Open an account; add money; P2P transfer; balance | Statement per account (newest last) | KYC, limits, UPI rails |
+| Transfer is all-or-nothing; no overdraft | Reject a retried request that changes the amount | Multi-currency, fees, refunds |
+| Same idempotency key never moves money twice | Total-money invariant you can check | Persistence (in-memory only) |
+
+Two clarifying questions worth asking out loud:
+
+1. **"Where does added money come from?"** The best answer to give yourself: from a system account called BANK. Then *every* movement is a transfer between two accounts, and the whole system always sums to zero. This one decision makes the ledger trivial.
+2. **"Is the idempotency key chosen by the client?"** Yes: the app generates it once per payment attempt and reuses it on retries. We scope it to the sender, so two users can never collide on a key.
+
+<h3 id="wallet-classes">Find the classes yourself</h3>
+
+<HintLadder hints={[
+  'Money moves between exactly two places. What if every movement, even a top-up, is a transfer between two accounts?',
+  'Account (id, balance, its own lock), Entry (one signed row in the ledger), Transfer (what the caller gets back), Wallet (the service).',
+  'Account guards its balance and refuses to overdraw. Wallet owns the order locks are taken in and the idempotency map. Entry is immutable.',
+]} labels={turn}>
+
+`Account` owns "my balance never goes below zero (except BANK)" and keeps its own history. `Entry` is an immutable record: sequence number, transfer id, account, signed amount, balance after. `Transfer` is the receipt. `Wallet` coordinates: it is the only class that knows two accounts must be locked together. Nothing else needs an interface here. Say that out loud: *"I don't see a variation axis yet, so no Strategy. If you want fees, that is the seam."*
+
+</HintLadder>
+
+<Figure caption="The wallet. Every top-up is a transfer from BANK, so each transfer writes two entries that cancel out.">
+  <Mermaid code={`classDiagram
+    class Wallet {
+      +open(String id)
+      +addMoney(String key, String to, long paise) Transfer
+      +transfer(String key, String from, String to, long paise) Transfer
+      +balance(String id) long
+      +statement(String id) List
+      +ledgerSum() long
+    }
+    class Account {
+      -long balance
+      -ReentrantLock lock
+      +post(long delta) Entry
+    }
+    class Entry {
+      <<record>>
+      +long seq
+      +String transferId
+      +long delta
+      +long balanceAfter
+    }
+    class Transfer {
+      <<record>>
+      +String id
+      +String from
+      +String to
+      +long amount
+    }
+    Wallet o-- Account : by id
+    Wallet o-- Transfer : by idempotency key
+    Account *-- Entry : history
+    Wallet ..> Entry : ledger`} />
+</Figure>
+
+<h3 id="wallet-code">The code</h3>
+
+The vocabulary first. All three are tiny and immutable except `Account`:
+
+```java group=wallet
+import java.util.concurrent.locks.ReentrantLock;
+
+record Entry(long seq, String transferId, String accountId, long delta, long balanceAfter, String memo) {}
+
+record Transfer(String id, String key, String from, String to, long amount) {}
+
+static class InsufficientFundsException extends RuntimeException {
+    InsufficientFundsException(String account, long balance, long wanted) {
+        super(account + " has " + balance + " paise, needs " + wanted);
+    }
+}
+```
+
+`Account` is where "no overdraft" lives. The caller must hold the account's lock; the lock is public to the wallet on purpose, because only the wallet knows which two accounts must be locked together:
+
+```java group=wallet
+static class Account {
+    final String id;
+    final ReentrantLock lock = new ReentrantLock();
+    private final boolean mayGoNegative;            // only the BANK account
+    private long balance;                           // guarded by lock
+    private final List<Entry> entries = new ArrayList<>();   // guarded by lock
+
+    Account(String id, boolean mayGoNegative) { this.id = id; this.mayGoNegative = mayGoNegative; }
+
+    void checkCanDebit(long amount) {               // caller holds lock
+        if (!mayGoNegative && balance < amount) throw new InsufficientFundsException(id, balance, amount);
+    }
+
+    Entry post(long seq, String transferId, long delta, String memo) {   // caller holds lock
+        balance += delta;
+        Entry e = new Entry(seq, transferId, id, delta, balance, memo);
+        entries.add(e);
+        return e;
+    }
+
+    long balance() {
+        lock.lock();
+        try { return balance; } finally { lock.unlock(); }
+    }
+
+    List<Entry> history() {
+        lock.lock();
+        try { return List.copyOf(entries); } finally { lock.unlock(); }
+    }
+}
+```
+
+Now the service. Read `move` slowly. It is the whole answer: validate, sort the two accounts by id, lock the lower id first, check the idempotency map **inside** the locks, check funds, write two entries, remember the key.
+
+```java group=wallet
+static class Wallet {
+    static final String BANK = "BANK";
+
+    private final Map<String, Account> accounts = new ConcurrentHashMap<>();
+    private final Map<String, Transfer> byKey = new ConcurrentHashMap<>();   // "sender|key" -> receipt
+    private final Queue<Entry> ledger = new ConcurrentLinkedQueue<>();
+    private final AtomicLong transferIds = new AtomicLong();
+    private final AtomicLong entrySeq = new AtomicLong();
+
+    Wallet() { accounts.put(BANK, new Account(BANK, true)); }
+
+    void open(String id) {
+        if (id.equals(BANK) || accounts.putIfAbsent(id, new Account(id, false)) != null)
+            throw new IllegalStateException("account exists or reserved: " + id);
+    }
+
+    Transfer addMoney(String key, String to, long paise) { return move(key, BANK, to, paise, "top-up"); }
+
+    Transfer transfer(String key, String from, String to, long paise) {
+        if (from.equals(BANK) || to.equals(BANK)) throw new IllegalArgumentException("BANK is internal");
+        return move(key, from, to, paise, "transfer");
+    }
+
+    private Transfer move(String key, String from, String to, long paise, String memo) {
+        if (paise <= 0) throw new IllegalArgumentException("amount must be positive");
+        if (from.equals(to)) throw new IllegalArgumentException("same account");
+        Account a = account(from), b = account(to);
+        Account first = from.compareTo(to) < 0 ? a : b;       // ALWAYS lower id first: no cycle, no deadlock
+        Account second = first == a ? b : a;
+        String scoped = from + "|" + key;                     // a key means "this sender's payment attempt"
+
+        first.lock.lock();
+        try {
+            second.lock.lock();
+            try {
+                Transfer prior = byKey.get(scoped);           // inside the locks: two retries serialize here
+                if (prior != null) {
+                    if (!prior.to().equals(to) || prior.amount() != paise)
+                        throw new IllegalStateException("idempotency key reused with a different request");
+                    return prior;                             // a retry: hand back the same receipt, move nothing
+                }
+                a.checkCanDebit(paise);                       // fail BEFORE any entry is written
+                String id = "T" + transferIds.incrementAndGet();
+                Transfer t = new Transfer(id, scoped, from, to, paise);
+                ledger.add(a.post(entrySeq.incrementAndGet(), id, -paise, memo));
+                ledger.add(b.post(entrySeq.incrementAndGet(), id, +paise, memo));
+                byKey.put(scoped, t);
+                return t;
+            } finally { second.lock.unlock(); }
+        } finally { first.lock.unlock(); }
+    }
+
+    private Account account(String id) {
+        Account a = accounts.get(id);
+        if (a == null) throw new NoSuchElementException("no account " + id);
+        return a;
+    }
+
+    long balance(String id) { return account(id).balance(); }
+    List<Entry> statement(String id) { return account(id).history(); }
+
+    /** Sum of every ledger row. A correct wallet makes this 0 forever. */
+    long ledgerSum() { return ledger.stream().mapToLong(Entry::delta).sum(); }
+
+    /** Sum of all balances including BANK. Only meaningful when no transfer is in flight. */
+    long totalBalance() { return accounts.values().stream().mapToLong(Account::balance).sum(); }
+}
+```
+
+A demo you can type at the end to show the interviewer it works (the checker runs exactly this and asserts the output):
+
+```java group=wallet
+static List<String> walletDemo() {
+    List<String> out = new ArrayList<>();
+    Wallet w = new Wallet();
+    w.open("asha"); w.open("ravi");
+    w.addMoney("top-1", "asha", 50_000);                 // ₹500.00
+    w.transfer("pay-1", "asha", "ravi", 12_050);         // ₹120.50
+    w.transfer("pay-1", "asha", "ravi", 12_050);         // network retry: same key, nothing moves
+    out.add("asha=" + w.balance("asha") + " ravi=" + w.balance("ravi"));
+    out.add("ledger sum=" + w.ledgerSum());
+    for (Entry e : w.statement("asha")) out.add(e.memo() + " " + e.delta() + " -> " + e.balanceAfter());
+    return out;
+}
+```
+
+Expected output: `asha=37950 ravi=12050`, `ledger sum=0`, `top-up 50000 -> 50000`, `transfer -12050 -> 37950`. Saying "the retry produced no second debit" while pointing at that line is the demo.
+
+<h3 id="wallet-trap">The trap</h3>
+
+<Reveal q="Thread 1 sends A to B while thread 2 sends B to A. Your code locks 'from' then 'to'. What happens?">
+
+Thread 1 holds A and waits for B. Thread 2 holds B and waits for A. Neither moves, ever: a deadlock, and it only appears under load, so your demo passes and production hangs. The fix is not a timeout. It is a **rule every thread follows**: always lock the account with the smaller id first. With one global order, a cycle is impossible. The checker runs 8 threads doing 20,000 random transfers in both directions between 6 accounts and fails if they do not all finish in 20 seconds.
+
+</Reveal>
+
+<Reveal q="Why check the idempotency map inside the locks, not before taking them?">
+
+If you check first and lock after, two retries of the same payment both see "no key yet", both wait for the locks, and both debit. Checking while holding the sender's lock makes the second retry wait, then see the first one's receipt. That is why the key is scoped to the sender: the sender's account lock is exactly what serialises that sender's retries.
+
+</Reveal>
+
+Other traps worth one sentence each: a `double` balance (₹0.10 + ₹0.20 is not ₹0.30); updating balances without writing an entry (no audit trail); writing the debit entry, *then* discovering insufficient funds (leaves a half transfer); and reading `totalBalance()` while transfers run (it is a sum over separate locks, so it can be briefly off; assert it only when quiet).
+
+<h3 id="wallet-follow-up">The minute-60 follow-up</h3>
+
+**"Now add scheduled payments, and split a bill across three people."** The first is just a caller of `transfer` with its own generated key, a scheduler outside the wallet, so the wallet is untouched. The split is the interesting one: three transfers that should succeed or fail together. The cheap honest answer is a `transferMany(key, from, List<(to, amount)>)` that locks the sender and *all* receivers in id order, checks the sender can cover the total, and then writes all the entries. It is the same `move` with a longer lock list. In a real system you would model this as a saga (see <a href={`${BASE}sd/lessons/pattern-contention/`}>the contention pattern</a>), because the receivers may live on different shards.
+
+**The other classic follow-up: "BANK is locked by every top-up."** Right: it is a hot account. The answer is to shard it (BANK-0 to BANK-7, pick by hash of the receiver) and keep the ledger-sums-to-zero invariant across all of them. Say this unprompted and you have just done a system-design answer inside an LLD round.
+
+<h3 id="wallet-plan">Timing plan (90 minutes)</h3>
+
+| Minutes | What you type |
+|---|---|
+| 0 to 8 | Clarify, say must/should/won't, say "BANK account so everything is a transfer" |
+| 8 to 18 | `Entry`, `Transfer`, `Account` with `post` and `checkCanDebit`; draw the diagram on paper |
+| 18 to 45 | `Wallet.move` with ordered locks, then `open`, `addMoney`, `transfer`, `balance` |
+| 45 to 55 | `statement`, `ledgerSum`, the demo `main` |
+| 55 to 70 | Say the deadlock and the retry traps; add two tests: retry, concurrent A-to-B and B-to-A |
+| 70 to 90 | The follow-up (split payment or BANK sharding), buffer for bugs |
+
+<MockInterview
+  id="wallet"
+  title="Digital wallet"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and the cut', minutes: 8, prompt: 'Design a digital wallet with add money, P2P transfer and history. The mobile app retries on bad networks. Ask your questions and state the cut.', hints: ['Where does added money come from?', 'What must never be true after any sequence of operations?', 'Money is an integer in the smallest unit; a retry carries a client key.'], reveal: 'Must: open, add money, transfer, balance, statement. Invariants: no overdraft, total money constant, a retried key moves money once. BANK system account makes every movement a transfer. Won’t: KYC, limits, currencies, persistence.' },
+    { name: 'Classes and diagram', minutes: 12, prompt: 'Name the classes and say which one owns which rule. Draw the diagram.', hints: ['What guards the balance?', 'What is the immutable record of a movement?', 'Which class knows two accounts must be locked together?'], reveal: 'Account (balance, lock, no overdraft), Entry (immutable ledger row), Transfer (receipt), Wallet (order of locks, idempotency map).' },
+    { name: 'Core code', minutes: 30, prompt: 'Write move: validate, order the locks, check the key, check funds, write two entries, remember the key.', hints: ['Which account do you lock first, and why?', 'Where exactly is the idempotency check?', 'What do you do before writing any entry?'], reveal: 'Lock lower id first; inside both locks look up sender|key; check funds; then write the debit and credit entries and store the receipt.' },
+    { name: 'Concurrency', minutes: 15, prompt: 'A to B and B to A at the same time, plus a retry arriving while the first attempt is still running. What goes wrong and how do you prevent it?', hints: ['Draw the two threads and the two locks.', 'What single rule breaks the cycle?', 'Which lock serialises two retries of one payment?'], reveal: 'Lock ordering by id removes the cycle. The sender’s lock serialises retries because the key check is inside it.' },
+    { name: 'Follow-up and tests', minutes: 25, prompt: 'Add a three-way bill split. List your tests.', hints: ['It is the same move with a longer lock list.', 'All or nothing: check the total first.', 'Retry, overdraft, opposite-direction storm, ledger sums to zero.'], reveal: 'transferMany locks sender and all receivers in id order, checks the total, writes all entries. Tests: retry, key reuse with a different amount, overdraft leaves no entry, 8-thread storm keeps total constant, ledger sum is 0.' },
+  ]}
+  checklist={[
+    'Money is a long of paise',
+    'Every movement is a transfer, so the ledger sums to zero',
+    'Locks are taken in id order and I said why',
+    'The idempotency check is inside the locks',
+    'I did not write a ledger row before checking funds',
+  ]}
+/>
+
+<RevisionCards id="mm-wallet" title="Wallet revision" cards={[
+  { front: 'Why a BANK account for top-ups?', back: 'Then every movement is a transfer between two accounts and the ledger always sums to zero.' },
+  { front: 'How do you avoid deadlock on A to B and B to A?', back: 'Always lock the account with the smaller id first. A global order means no cycle.' },
+  { front: 'Where is the idempotency check and why there?', back: 'Inside the sender’s lock, so a concurrent retry waits and then sees the first receipt.' },
+  { front: 'Why scope the key to the sender?', back: 'Two users can never collide, and the sender’s lock is exactly what serialises that sender’s retries.' },
+  { front: 'Why check funds before writing entries?', back: 'A failure after the debit row would leave a half-finished transfer in the ledger.' },
+]} />
+
+<ChapterDone id="ch-wallet" />
+
+<h2 id="order-book">Chapter 2 · Stock exchange order book</h2>
+
+**The hook.** *"Build the matching engine for one stock. People place buy and sell orders. A buy and a sell trade when the prices cross. Show me the trades."*
+
+This is the problem where candidates panic because they think it needs finance knowledge. It needs four sentences of finance and one data structure.
+
+<h3 id="book-requirements">Requirements and the questions to ask</h3>
+
+The four sentences: a **buy** order (bid) says "I will pay up to P". A **sell** order (ask) says "I will accept at least P". A buy and a sell **match** when the buy price is at least the sell price. The trade happens at the price of the order that was **already waiting** (the resting order).
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| Limit orders and market orders, both sides | Best bid / best ask lookup | Many symbols, stop orders, order modify |
+| Price-time priority: best price first, oldest first within a price | Remaining quantity of any order | Persistence, market data feeds |
+| Partial fills; unfilled limit remainder rests in the book | Safe under several threads | Fees, self-trade prevention |
+| Cancel by id; trades returned to the caller | | |
+
+Two clarifying questions:
+
+1. **"What happens to the unfilled part of a market order?"** Standard answer: it is cancelled (immediate-or-cancel). A market order has no price to rest at.
+2. **"One symbol or many?"** One book per symbol. Say that the multi-symbol version is a `Map<Symbol, OrderBook>`, and each book is independent, which is also your scaling story.
+
+<h3 id="book-classes">Find the classes yourself</h3>
+
+<HintLadder hints={[
+  'Where do orders wait? Think about which structure gives you the best price in O(log n) and the oldest order at that price in O(1).',
+  'Order (id, side, price, remaining quantity), Trade (buy id, sell id, price, quantity), OrderBook (two sides). A side is a sorted map from price to a queue.',
+  'TreeMap<Long, Deque<Order>> for bids (highest first) and another for asks (lowest first). A map from order id to Order makes cancel fast.',
+]} labels={turn}>
+
+`Order` owns its remaining quantity. `Trade` is an immutable record. `OrderBook` owns the two sides, the id index and the single lock. The only seam worth naming is the matching rule; there is exactly one in the brief, so we don't build an interface for it. If you add a second order type (stop orders), you extend the order type, not the engine.
+
+</HintLadder>
+
+<Figure caption="The book. Bids sorted high to low, asks low to high. Each price holds a FIFO queue.">
+  <Mermaid code={`classDiagram
+    class OrderBook {
+      -TreeMap bids
+      -TreeMap asks
+      -Map live
+      +limit(Side side, long price, long qty) Placed
+      +market(Side side, long qty) Placed
+      +cancel(long orderId) boolean
+      +bestBid() OptionalLong
+      +bestAsk() OptionalLong
+    }
+    class Order {
+      +long id
+      +Side side
+      +long price
+      +long remaining
+    }
+    class Trade {
+      <<record>>
+      +long buyId
+      +long sellId
+      +long price
+      +long qty
+    }
+    class Placed {
+      <<record>>
+      +long orderId
+      +List trades
+    }
+    OrderBook o-- Order : price level queues
+    OrderBook ..> Trade : produces
+    OrderBook ..> Placed : returns`} />
+</Figure>
+
+<h3 id="book-code">The code</h3>
+
+```java group=book
+enum Side { BUY, SELL }
+
+record Trade(long buyId, long sellId, long price, long qty) {
+    @Override public String toString() { return qty + "@" + price; }
+}
+
+record Placed(long orderId, List<Trade> trades) {}
+
+static class Order {
+    final long id;
+    final Side side;
+    final long price;               // 0 for a market order, which never rests
+    long remaining;                 // guarded by the book's lock
+    Order(long id, Side side, long price, long qty) { this.id = id; this.side = side; this.price = price; this.remaining = qty; }
+}
+```
+
+The book. The matching loop is the part to practise until it flows: **take the best price level, trade against its queue front to back, drop empty levels, stop when the taker is done or no longer crosses.**
+
+```java group=book
+static class OrderBook {
+    // best price first on each side: highest bid, lowest ask
+    private final TreeMap<Long, Deque<Order>> bids = new TreeMap<>(Comparator.reverseOrder());
+    private final TreeMap<Long, Deque<Order>> asks = new TreeMap<>();
+    private final Map<Long, Order> live = new HashMap<>();          // resting orders by id, for cancel
+    private long nextId = 1;
+
+    // ponytail: one lock per book. A matching engine is inherently sequential per symbol;
+    // scale by running one book per symbol, not by locking inside a book.
+    synchronized Placed limit(Side side, long price, long qty) { return place(side, price, qty, true); }
+
+    synchronized Placed market(Side side, long qty) { return place(side, 0, qty, false); }
+
+    private Placed place(Side side, long price, long qty, boolean isLimit) {
+        if (qty <= 0 || (isLimit && price <= 0)) throw new IllegalArgumentException("bad order");
+        Order taker = new Order(nextId++, side, price, qty);
+        List<Trade> trades = match(taker, isLimit);
+        if (isLimit && taker.remaining > 0) rest(taker);              // a market remainder is simply dropped
+        return new Placed(taker.id, List.copyOf(trades));
+    }
+
+    private List<Trade> match(Order taker, boolean isLimit) {
+        TreeMap<Long, Deque<Order>> opposite = taker.side == Side.BUY ? asks : bids;
+        List<Trade> trades = new ArrayList<>();
+        while (taker.remaining > 0 && !opposite.isEmpty()) {
+            Map.Entry<Long, Deque<Order>> level = opposite.firstEntry();   // best price on the other side
+            long px = level.getKey();
+            if (isLimit && !crosses(taker, px)) break;
+            Deque<Order> queue = level.getValue();
+            while (taker.remaining > 0 && !queue.isEmpty()) {
+                Order maker = queue.peekFirst();                          // oldest at this price
+                long fill = Math.min(taker.remaining, maker.remaining);
+                taker.remaining -= fill;
+                maker.remaining -= fill;
+                boolean buyer = taker.side == Side.BUY;
+                trades.add(new Trade(buyer ? taker.id : maker.id, buyer ? maker.id : taker.id, px, fill));  // at the resting price
+                if (maker.remaining == 0) { queue.pollFirst(); live.remove(maker.id); }
+            }
+            if (queue.isEmpty()) opposite.pollFirstEntry();                // never leave an empty level behind
+        }
+        return trades;
+    }
+
+    private boolean crosses(Order taker, long restingPrice) {
+        return taker.side == Side.BUY ? restingPrice <= taker.price : restingPrice >= taker.price;
+    }
+
+    private void rest(Order o) {
+        (o.side == Side.BUY ? bids : asks).computeIfAbsent(o.price, p -> new ArrayDeque<>()).addLast(o);
+        live.put(o.id, o);
+    }
+
+    synchronized boolean cancel(long orderId) {
+        Order o = live.remove(orderId);
+        if (o == null) return false;                                      // already filled, cancelled, or never rested
+        TreeMap<Long, Deque<Order>> side = o.side == Side.BUY ? bids : asks;
+        Deque<Order> queue = side.get(o.price);
+        queue.remove(o);                                                  // O(queue length); fine here, see the follow-up
+        if (queue.isEmpty()) side.remove(o.price);
+        return true;
+    }
+
+    synchronized OptionalLong bestBid() { return bids.isEmpty() ? OptionalLong.empty() : OptionalLong.of(bids.firstKey()); }
+    synchronized OptionalLong bestAsk() { return asks.isEmpty() ? OptionalLong.empty() : OptionalLong.of(asks.firstKey()); }
+    synchronized long remaining(long orderId) { Order o = live.get(orderId); return o == null ? 0 : o.remaining; }
+    synchronized long restingQty() { return live.values().stream().mapToLong(o -> o.remaining).sum(); }
+}
+```
+
+The demo. Work it on paper first: asks are 5 and 3 at 101 and 10 at 102; a buy of 12 at limit 102 arrives.
+
+```java group=book
+static List<String> bookDemo() {
+    List<String> out = new ArrayList<>();
+    OrderBook b = new OrderBook();
+    b.limit(Side.SELL, 101, 5);                       // order 1
+    b.limit(Side.SELL, 101, 3);                       // order 2, same price, later
+    b.limit(Side.SELL, 102, 10);                      // order 3
+    b.limit(Side.BUY, 99, 4);                         // order 4, rests: nobody sells at 99
+    out.add("buy 12 @102 -> " + b.limit(Side.BUY, 102, 12).trades());
+    out.add("left on order 3: " + b.remaining(3));
+    out.add("market sell 10 -> " + b.market(Side.SELL, 10).trades());
+    out.add("best bid=" + b.bestBid() + " ask=" + b.bestAsk());
+    return out;
+}
+```
+
+Expected: the buy of 12 trades `5@101`, `3@101` (oldest first), then `4@102`; order 3 has 6 left; the market sell fills only `4@99` against order 4 and the other 6 is dropped; best bid is empty and best ask is 102.
+
+<h3 id="book-trap">The trap</h3>
+
+<Reveal q="A buy at 105 meets a resting sell at 100. At what price do they trade?">
+
+At **100**, the resting order's price. The buyer was willing to pay more and gets the better deal. If your trade says 105 you have given the exchange free money, and the interviewer will notice. The code uses `level.getKey()`, the price of the level being matched, not the taker's price.
+
+</Reveal>
+
+<Reveal q="Why a TreeMap of Deques and not a PriorityQueue of orders?">
+
+A `PriorityQueue` ordered by (price, time) works for matching, but cancel-by-id is O(n) and showing the depth at a price is awkward. The `TreeMap` gives you the best price (`firstEntry`) in O(log n), the oldest order at a price (`peekFirst`) in O(1), and "all orders at 101" for free. Price-time priority is *literally* the structure: the map orders by price, the deque orders by time.
+
+</Reveal>
+
+Other traps: leaving an empty price level in the map (the next `firstEntry` returns a level with nothing in it and your loop spins or throws); letting a market order rest at price 0; using `double` for prices; and "price-time" implemented with a timestamp from `System.currentTimeMillis()`, where two orders in the same millisecond tie. Arrival order in the deque is the tie-breaker, with no clock needed.
+
+<h3 id="book-follow-up">The minute-60 follow-up</h3>
+
+**"Add a stop order and an immediate-or-cancel limit."** An IOC limit is a limit order that skips `rest`: one boolean on `place`. A stop order is a *dormant* order that turns into a market order when the last trade price crosses its trigger. It is a new small structure (a `TreeMap<trigger, List<StopOrder>>`) checked after each trade, and `match` itself does not change. That is the sign of a good seam: new behaviour enters beside the engine.
+
+**"Cancel is O(n) at a price level. Fix it."** Use a `LinkedHashMap<Long, Order>` per level instead of a `Deque`: insertion order is time order, and `remove(id)` is O(1). The rest of the code only needs `firstEntry` of that map where it used `peekFirst`. Say this before they ask and you have shown you know the cost of your own code.
+
+<h3 id="book-plan">Timing plan (90 minutes)</h3>
+
+| Minutes | What you type |
+|---|---|
+| 0 to 8 | The four sentences of finance, the cut, IOC for market remainders |
+| 8 to 15 | `Side`, `Order`, `Trade`, `Placed`; draw two sorted sides on paper |
+| 15 to 45 | `match` first (it is the answer), then `place`, `rest`, `limit`, `market` |
+| 45 to 55 | `cancel`, `bestBid`, `bestAsk`, the demo |
+| 55 to 70 | Walk the demo by hand, tests: priority within a price, partial fill, cancel |
+| 70 to 90 | The follow-up (IOC, stop order, O(1) cancel), buffer |
+
+<MockInterview
+  id="order-book"
+  title="Stock exchange order book"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and the cut', minutes: 8, prompt: 'Build a matching engine for one stock with limit and market orders. State what crosses, which price a trade uses, and what happens to unfilled market orders.', hints: ['A buy matches a sell when…?', 'Resting price or taker price?', 'A market order has no price to rest at.'], reveal: 'Buy price at least sell price crosses. Trade at the resting order’s price. Market remainder is cancelled. One book per symbol; won’t: stops, modify, fees.' },
+    { name: 'Structures and diagram', minutes: 12, prompt: 'Choose the data structures. Which operation must be O(log n) and which O(1)?', hints: ['Best price on each side.', 'Oldest order at a price.', 'Cancel by id.'], reveal: 'Two TreeMaps from price to Deque (bids reverse order). firstEntry for best price, peekFirst for oldest, an id index for cancel.' },
+    { name: 'Matching loop', minutes: 30, prompt: 'Write match for both order kinds, with partial fills and cleanup of empty levels.', hints: ['Which side do you look at?', 'When do you stop for a limit order but not for a market order?', 'What do you do when a level’s queue becomes empty?'], reveal: 'Loop on the best opposite level; for a limit, break when it no longer crosses; fill min of the two remainders; remove empty makers and empty levels; rest the leftover limit.' },
+    { name: 'Concurrency', minutes: 10, prompt: 'Many threads place orders. Where do you lock, and how would this scale to a thousand symbols?', hints: ['What does a match read and write?', 'Is two matches at once ever useful on one book?', 'One book per symbol.'], reveal: 'Synchronize the book’s public methods; a book is sequential by nature. Scale with one book per symbol (or a single-thread executor per symbol).' },
+    { name: 'Follow-up and tests', minutes: 30, prompt: 'Make cancel O(1) and add an IOC limit order. List your tests.', hints: ['What structure gives you order and O(1) removal?', 'IOC is a limit that does not rest.', 'Priority inside a price, better price first, partial fill, cancel, never crossed.'], reveal: 'LinkedHashMap per level, or lazy deletion. IOC: skip rest. Tests: FIFO within a price, better price beats earlier time, taker partial rests, market drops remainder, cancel, best bid is always below best ask.' },
+  ]}
+  checklist={[
+    'Trade price is the resting order’s price',
+    'Bids reverse-sorted, asks natural order',
+    'Empty price levels are removed',
+    'Market order remainder is dropped, not rested',
+    'I said how cancel gets to O(1)',
+  ]}
+/>
+
+<RevisionCards id="mm-book" title="Order book revision" cards={[
+  { front: 'What data structure gives price-time priority?', back: 'A TreeMap from price to a Deque of orders, one map per side. The map orders by price, the deque orders by arrival.' },
+  { front: 'At what price does a trade execute?', back: 'The resting order’s price, not the incoming order’s.' },
+  { front: 'What happens to an unfilled market order?', back: 'It is cancelled (immediate-or-cancel). It has no price to rest at.' },
+  { front: 'When does a buy limit order stop matching?', back: 'When the best ask is above its price, or its quantity is used up.' },
+  { front: 'How do you scale an order book?', back: 'One book per symbol, each run sequentially. Never lock inside a book to get parallelism.' },
+]} />
+
+<ChapterDone id="ch-book" />
+
+<h2 id="cab">Chapter 3 · Cab booking (Uber / Ola LLD)</h2>
+
+**The hook.** *"Riders request a cab. Drivers report their location. The system assigns the nearest free driver, tracks the ride and computes the fare. Surge pricing when demand is high."*
+
+This is the pattern-heaviest of the three: a Strategy (matching), a Strategy (fare), a State machine (ride), and one atomic claim (the driver). If you want to show the patterns you know, this is where they all earn their place.
+
+<h3 id="cab-requirements">Requirements and the questions to ask</h3>
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| Register drivers; update location; go online/offline | Max pickup radius | Real maps, road distance, ETA |
+| Request a ride: nearest available driver, or "no drivers" | Surge multiplier shown at request time | Payments, ratings UI, pooling |
+| Ride lifecycle: REQUESTED, ASSIGNED, STARTED, COMPLETED, CANCELLED | Cancel releases the driver | Driver accept/reject round trips |
+| Fare on completion; driver becomes free again | Swap matching and fare rules without edits | Persistence |
+
+Two clarifying questions:
+
+1. **"Does the driver accept or reject?"** For the round, assignment is immediate. Say that accept/reject is a follow-up: offer to the nearest, wait, try the next.
+2. **"Is the surge price fixed at request time or at the end?"** At request time: the rider saw a price. We store the multiplier on the ride.
+
+<h3 id="cab-classes">Find the classes yourself</h3>
+
+<HintLadder hints={[
+  'Which parts will an interviewer ask you to change? Matching rule and fare rule. Those are the two interfaces.',
+  'Rider is just an id. Driver (location, status, rating), Ride (a state machine), CabService (the coordinator), MatchStrategy, FareStrategy.',
+  'Which single object does "is this driver free?" and "take this driver" in one step? That atomic step is the whole concurrency answer.',
+]} labels={turn}>
+
+`Driver` owns his status and exposes `tryReserve()`, which is a compare-and-set from AVAILABLE to ON_RIDE. `Ride` owns its state and refuses illegal transitions. `MatchStrategy` ranks candidate drivers; it does **not** pick the winner, because ranking is only advice. `FareStrategy` prices a finished ride. `CabService` loops over the ranked drivers and takes the first one it can reserve.
+
+</HintLadder>
+
+<Figure caption="The cab dispatcher. Two Strategy seams, one state machine, one atomic claim on the driver.">
+  <Mermaid code={`classDiagram
+    class CabService {
+      +register(Driver d)
+      +request(String rider, Location pickup, Location drop) Ride
+      +start(String rideId)
+      +complete(String rideId, double km) long
+      +cancel(String rideId)
+    }
+    class Driver {
+      -AtomicReference status
+      -volatile Location location
+      +tryReserve() boolean
+      +release()
+    }
+    class Ride {
+      -RideState state
+      +assign(Driver d)
+      +start(Instant t)
+      +complete(Instant t, double km, FareStrategy f) long
+      +cancel() Driver
+    }
+    class MatchStrategy {
+      <<interface>>
+      +rank(Location pickup, Collection drivers) List
+    }
+    class FareStrategy {
+      <<interface>>
+      +fare(double km, long minutes, double surge) long
+    }
+    class SurgePolicy {
+      <<interface>>
+      +multiplier(int freeDrivers) double
+    }
+    CabService o-- Driver
+    CabService o-- Ride
+    CabService --> MatchStrategy
+    CabService --> FareStrategy
+    CabService --> SurgePolicy
+    Ride --> Driver : 0..1
+    MatchStrategy <|.. NearestFirst
+    MatchStrategy <|.. RatedWithin
+    FareStrategy <|.. StandardFare
+    FareStrategy <|.. FlatFare`} />
+</Figure>
+
+<Figure caption="The ride state machine. A table of legal moves is enough: the behaviour does not differ per state, only the legality does.">
+  <Mermaid code={`stateDiagram-v2
+    [*] --> REQUESTED
+    REQUESTED --> ASSIGNED : driver reserved
+    REQUESTED --> CANCELLED : no driver or rider cancels
+    ASSIGNED --> STARTED : pickup
+    ASSIGNED --> CANCELLED : rider or driver cancels
+    STARTED --> COMPLETED : drop-off
+    COMPLETED --> [*]
+    CANCELLED --> [*]`} />
+</Figure>
+
+<h3 id="cab-code">The code</h3>
+
+The small vocabulary:
+
+```java group=cab
+import java.time.*;
+
+record Location(double x, double y) {                 // km on a flat grid; real systems use geohash or S2
+    double distanceTo(Location o) { return Math.hypot(x - o.x, y - o.y); }
+}
+
+enum DriverStatus { AVAILABLE, ON_RIDE, OFFLINE }
+
+enum RideState {
+    REQUESTED, ASSIGNED, STARTED, COMPLETED, CANCELLED;
+
+    boolean canGoTo(RideState next) {                 // the whole state machine, as a table
+        return switch (this) {
+            case REQUESTED -> next == ASSIGNED || next == CANCELLED;
+            case ASSIGNED -> next == STARTED || next == CANCELLED;
+            case STARTED -> next == COMPLETED;
+            case COMPLETED, CANCELLED -> false;
+        };
+    }
+}
+
+static class NoDriverException extends RuntimeException {
+    NoDriverException() { super("no driver available"); }
+}
+```
+
+`Driver` is the concurrency answer in one field. The status is an `AtomicReference`, so "free? then take" is one indivisible step:
+
+```java group=cab
+static class Driver {
+    final String id;
+    final double rating;
+    private final AtomicReference<DriverStatus> status = new AtomicReference<>(DriverStatus.OFFLINE);
+    private volatile Location location;
+
+    Driver(String id, Location location, double rating) { this.id = id; this.location = location; this.rating = rating; }
+
+    DriverStatus status() { return status.get(); }
+    Location location() { return location; }
+    void moveTo(Location l) { this.location = l; }
+
+    boolean goOnline()  { return status.compareAndSet(DriverStatus.OFFLINE, DriverStatus.AVAILABLE); }
+    boolean goOffline() { return status.compareAndSet(DriverStatus.AVAILABLE, DriverStatus.OFFLINE); }
+
+    /** The claim. Exactly one caller wins this for a given free driver. */
+    boolean tryReserve() { return status.compareAndSet(DriverStatus.AVAILABLE, DriverStatus.ON_RIDE); }
+    void release()       { status.compareAndSet(DriverStatus.ON_RIDE, DriverStatus.AVAILABLE); }
+}
+```
+
+The two strategies for fare and surge. Money is paise, rounded once at the end:
+
+```java group=cab
+interface FareStrategy { long fare(double km, long minutes, double surge); }
+
+/** Base + per km + per minute, multiplied by surge. */
+static class StandardFare implements FareStrategy {
+    private final long basePaise, perKmPaise, perMinPaise;
+    StandardFare(long basePaise, long perKmPaise, long perMinPaise) {
+        this.basePaise = basePaise; this.perKmPaise = perKmPaise; this.perMinPaise = perMinPaise;
+    }
+    public long fare(double km, long minutes, double surge) {
+        return Math.round((basePaise + perKmPaise * km + perMinPaise * minutes) * surge);
+    }
+}
+
+/** Airport transfer: one price, no surge. Proves the seam. */
+static class FlatFare implements FareStrategy {
+    private final long paise;
+    FlatFare(long paise) { this.paise = paise; }
+    public long fare(double km, long minutes, double surge) { return paise; }
+}
+
+interface SurgePolicy { double multiplier(int freeDrivers); }
+```
+
+Now the ride. It owns its legal moves, so `CabService` cannot corrupt it:
+
+```java group=cab
+static class Ride {
+    final String id, riderId;
+    final Location pickup, drop;
+    final double surge;
+    private RideState state = RideState.REQUESTED;
+    private Driver driver;
+    private Instant startedAt;
+    private long fare;
+
+    Ride(String id, String riderId, Location pickup, Location drop, double surge) {
+        this.id = id; this.riderId = riderId; this.pickup = pickup; this.drop = drop; this.surge = surge;
+    }
+
+    private void moveTo(RideState next) {             // the only place state changes
+        if (!state.canGoTo(next)) throw new IllegalStateException(id + ": cannot go " + state + " -> " + next);
+        state = next;
+    }
+
+    synchronized void assign(Driver d) { moveTo(RideState.ASSIGNED); driver = d; }
+    synchronized void start(Instant now) { moveTo(RideState.STARTED); startedAt = now; }
+
+    synchronized long complete(Instant now, double km, FareStrategy fares) {
+        moveTo(RideState.COMPLETED);                  // legality first; only a started ride has a startedAt
+        long minutes = Math.max(1, Duration.between(startedAt, now).toMinutes());
+        fare = fares.fare(km, minutes, surge);
+        return fare;
+    }
+
+    /** Returns the driver to free, or null if nobody was assigned yet. */
+    synchronized Driver cancel() { moveTo(RideState.CANCELLED); return driver; }
+
+    synchronized RideState state() { return state; }
+    synchronized Driver driver() { return driver; }
+    synchronized long fare() { return fare; }
+}
+```
+
+Matching is a Strategy that **ranks**. It may be stale a microsecond later; that is fine, because the service does not trust it:
+
+```java group=cab
+interface MatchStrategy { List<Driver> rank(Location pickup, Collection<Driver> drivers); }
+
+static class NearestFirst implements MatchStrategy {
+    private final double maxKm;
+    NearestFirst(double maxKm) { this.maxKm = maxKm; }
+
+    public List<Driver> rank(Location pickup, Collection<Driver> drivers) {
+        return drivers.stream()
+            .filter(d -> d.status() == DriverStatus.AVAILABLE)
+            .filter(d -> d.location().distanceTo(pickup) <= maxKm)
+            .sorted(Comparator.<Driver>comparingDouble(d -> d.location().distanceTo(pickup)).thenComparing(d -> d.id))
+            .toList();
+    }
+}
+```
+
+And the service. Notice what `request` does: ask the strategy for an ordered list, then walk it and **try to reserve** until one works.
+
+```java group=cab
+static class CabService {
+    private final Map<String, Driver> drivers = new ConcurrentHashMap<>();
+    private final Map<String, Ride> rides = new ConcurrentHashMap<>();
+    private final AtomicLong rideIds = new AtomicLong();
+    private final MatchStrategy matcher;
+    private final FareStrategy fares;
+    private final SurgePolicy surge;
+    private final Clock clock;
+
+    CabService(MatchStrategy matcher, FareStrategy fares, SurgePolicy surge, Clock clock) {
+        this.matcher = matcher; this.fares = fares; this.surge = surge; this.clock = clock;
+    }
+
+    void register(Driver d) { drivers.put(d.id, d); d.goOnline(); }
+
+    long freeDrivers() { return drivers.values().stream().filter(d -> d.status() == DriverStatus.AVAILABLE).count(); }
+
+    Ride request(String riderId, Location pickup, Location drop) {
+        Ride ride = new Ride("R" + rideIds.incrementAndGet(), riderId, pickup, drop, surge.multiplier((int) freeDrivers()));
+        rides.put(ride.id, ride);
+        for (Driver d : matcher.rank(pickup, drivers.values())) {
+            if (!d.tryReserve()) continue;            // someone else took this driver a moment ago: next candidate
+            try {
+                ride.assign(d);
+            } catch (IllegalStateException cancelledMeanwhile) {
+                d.release();                          // rider cancelled before we got here: do not leak the driver
+                throw cancelledMeanwhile;
+            }
+            return ride;
+        }
+        ride.cancel();                                // REQUESTED -> CANCELLED
+        throw new NoDriverException();
+    }
+
+    void start(String rideId) { ride(rideId).start(clock.instant()); }
+
+    long complete(String rideId, double km) {
+        Ride r = ride(rideId);
+        long fare = r.complete(clock.instant(), km, fares);
+        Driver d = r.driver();
+        d.moveTo(r.drop);                             // the driver is now where the ride ended
+        d.release();
+        return fare;
+    }
+
+    void cancel(String rideId) {
+        Driver d = ride(rideId).cancel();             // throws if STARTED, COMPLETED or already CANCELLED
+        if (d != null) d.release();
+    }
+
+    Ride ride(String id) {
+        Ride r = rides.get(id);
+        if (r == null) throw new NoSuchElementException("no ride " + id);
+        return r;
+    }
+}
+```
+
+The demo. A ManualClock-style `Clock` is the same idea as in the classic problems lesson; here is the five-line version you can type:
+
+```java group=cab
+static class StepClock extends Clock {
+    private Instant now = Instant.parse("2026-03-13T09:00:00Z");
+    synchronized void advanceMinutes(long m) { now = now.plusSeconds(m * 60); }
+    @Override public synchronized Instant instant() { return now; }
+    @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+    @Override public Clock withZone(ZoneId z) { return this; }
+}
+
+static List<String> cabDemo() {
+    List<String> out = new ArrayList<>();
+    StepClock clock = new StepClock();
+    CabService svc = new CabService(new NearestFirst(10), new StandardFare(5_000, 1_200, 200),
+        free -> free < 2 ? 1.5 : 1.0, clock);
+    svc.register(new Driver("d-near", new Location(1, 0), 4.5));
+    svc.register(new Driver("d-far", new Location(6, 0), 4.9));
+
+    Ride r = svc.request("asha", new Location(0, 0), new Location(5, 0));
+    out.add(r.id + " -> " + r.driver().id + " (surge " + r.surge + ")");   // two free: no surge
+    svc.start(r.id);
+    clock.advanceMinutes(15);
+    out.add("fare=" + svc.complete(r.id, 5.0));
+    out.add("state=" + r.state() + " driver now " + r.driver().status());
+    return out;
+}
+```
+
+Expected: `R1 -> d-near (surge 1.0)`; the fare is (5000 + 1200 × 5 + 200 × 15) = 14000 paise; `state=COMPLETED driver now AVAILABLE`.
+
+<h3 id="cab-trap">The trap</h3>
+
+<Reveal q="Two riders request at the same instant and one driver is free. Both get the driver. Where is the bug?">
+
+The bug is **check-then-act**: `if (driver.isAvailable()) driver.setStatus(ON_RIDE)`. Both threads pass the `if`, then both assign. The fix is that checking and taking are one operation: `compareAndSet(AVAILABLE, ON_RIDE)`. Exactly one thread's compare-and-set succeeds; the loser gets `false`, moves to the next ranked driver, or fails with "no driver". The ranking list itself can be stale and we don't care, because the CAS is the real decision. The checker fires 60 threads at one driver and demands exactly one `ASSIGNED` ride; and 100 riders against 20 drivers must produce exactly 20 distinct drivers.
+
+</Reveal>
+
+<Reveal q="Why a table of legal transitions and not the State pattern with a class per state?">
+
+Use the State pattern when each state **behaves differently** (the vending machine's `insert` does a different thing in each state). Here every state would have the same methods and only the legality differs, so a class per state would be five near-empty classes. A `canGoTo` table is smaller and easier to audit. Say both sentences out loud: it shows you chose, rather than defaulted.
+
+</Reveal>
+
+Other traps: a `double` fare; assigning the driver from inside the strategy (then the strategy owns the race, and a second strategy copies the bug); forgetting that a rider can cancel *between* reserving the driver and assigning (the `catch` in `request` handles it: always release what you reserved); and forgetting to release the driver on cancel and on complete (the driver is stuck ON_RIDE forever).
+
+<h3 id="cab-follow-up">The minute-60 follow-up</h3>
+
+**"Prefer highly rated drivers within 3 km."** One new class, one wiring change; `CabService` is not touched:
+
+```java group=cab
+static class RatedWithin implements MatchStrategy {
+    private final double maxKm;
+    RatedWithin(double maxKm) { this.maxKm = maxKm; }
+
+    public List<Driver> rank(Location pickup, Collection<Driver> drivers) {
+        return drivers.stream()
+            .filter(d -> d.status() == DriverStatus.AVAILABLE)
+            .filter(d -> d.location().distanceTo(pickup) <= maxKm)
+            .sorted(Comparator.<Driver>comparingDouble(d -> -d.rating).thenComparing(d -> d.id))
+            .toList();
+    }
+}
+```
+
+**"The driver must accept within 10 seconds, otherwise offer to the next."** The loop in `request` becomes: reserve, send an offer, wait for the accept or timeout; on timeout `release()` and continue to the next candidate. The shape does not change; you add an `OfferChannel` interface so the waiting is injectable and testable.
+
+**"There are 100,000 drivers. Scanning all of them per request is too slow."** That is the geospatial question. Keep drivers in a grid or geohash index and ask only the nearby cells for candidates; the `MatchStrategy` interface stays and gets a faster `rank`. The full story is in <a href={`${BASE}sd/lessons/pattern-geospatial/`}>the geospatial pattern</a>. The contention story across servers (the CAS becomes a conditional update in a shared store) is in <a href={`${BASE}sd/lessons/pattern-contention/`}>the contention pattern</a>.
+
+<h3 id="cab-plan">Timing plan (90 minutes)</h3>
+
+| Minutes | What you type |
+|---|---|
+| 0 to 8 | Clarify; say "matching ranks, the CAS decides"; sketch the state table |
+| 8 to 20 | `Location`, `RideState` with `canGoTo`, `Driver` with `tryReserve`, exceptions |
+| 20 to 40 | `Ride`, then `FareStrategy` with `StandardFare`, `SurgePolicy` as a lambda |
+| 40 to 60 | `MatchStrategy` with `NearestFirst`, then `CabService.request`, `start`, `complete`, `cancel` |
+| 60 to 70 | Demo, then the trap out loud, add the 2-thread test |
+| 70 to 90 | The follow-up (`RatedWithin`, offers with timeout), buffer |
+
+<MockInterview
+  id="cab-booking"
+  title="Cab booking"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and the cut', minutes: 8, prompt: 'Design cab booking: riders request, nearest free driver is assigned, ride lifecycle, fare with surge. Ask your questions and state the cut.', hints: ['Accept/reject or immediate assignment?', 'When is the surge price fixed?', 'What are the legal ride states?'], reveal: 'Must: register drivers, location updates, request, ride lifecycle, fare. Surge fixed at request time. Won’t: maps, payments, pooling, persistence. Axes: matching rule and fare rule.' },
+    { name: 'Classes, seams and diagram', minutes: 12, prompt: 'Name the classes, the two interfaces and the state machine. Draw it.', hints: ['What will the interviewer ask you to change?', 'Which object guards “is this driver free”?', 'Table or State pattern for the ride?'], reveal: 'Driver (atomic status), Ride (transition table), CabService; MatchStrategy and FareStrategy as seams; SurgePolicy as a lambda.' },
+    { name: 'Core code', minutes: 30, prompt: 'Write request, start, complete and cancel.', hints: ['Rank, then try to reserve each candidate.', 'What must happen if the rider cancels mid-request?', 'Who releases the driver and when?'], reveal: 'request: rank, loop with tryReserve, assign; catch and release on failure; cancel the ride if none. complete: transition first, then fare, move driver, release. cancel: release if a driver was assigned.' },
+    { name: 'Concurrency', minutes: 10, prompt: 'Two riders, one driver, same instant. Explain the race and your fix. What if the strategy’s ranking is stale?', hints: ['Where is check-then-act?', 'What single operation checks and takes?', 'Is a stale ranking a correctness problem?'], reveal: 'Reserve with compareAndSet(AVAILABLE, ON_RIDE). The loser moves on or fails. Ranking is advice; the CAS is the decision, so staleness costs a retry, not correctness.' },
+    { name: 'Follow-up and tests', minutes: 30, prompt: 'Add rating-based matching and a 10-second driver accept. List your tests.', hints: ['Which interface do you implement?', 'The offer loop reserves, waits, releases on timeout.', 'Illegal transitions, race, release on cancel, fare math.'], reveal: 'RatedWithin implements MatchStrategy. Accept: reserve, offer, wait, release on timeout and continue. Tests: 60 threads one driver gives one ride, 100 riders 20 drivers gives 20 distinct, illegal transitions throw, cancel frees the driver, fare with surge.' },
+  ]}
+  checklist={[
+    'Driver reservation is one compare-and-set',
+    'The strategy ranks; it never assigns',
+    'The ride refuses illegal transitions itself',
+    'Cancel and complete both release the driver',
+    'I said when State pattern beats a table, and why not here',
+  ]}
+/>
+
+<RevisionCards id="mm-cab" title="Cab booking revision" cards={[
+  { front: 'How do you guarantee one driver goes to one ride?', back: 'AtomicReference status with compareAndSet(AVAILABLE, ON_RIDE). Exactly one caller wins.' },
+  { front: 'Why can the match ranking be stale?', back: 'Ranking only orders candidates. The reserve step is the decision, so a stale list costs a retry on the next driver.' },
+  { front: 'State pattern or a transition table for the ride?', back: 'A table: every state exposes the same methods and only legality differs. Use State classes when behaviour differs per state.' },
+  { front: 'What if the rider cancels between reserve and assign?', back: 'assign throws on the cancelled ride, so catch it, release the driver, and rethrow.' },
+  { front: 'Where does the surge multiplier live?', back: 'On the ride, fixed at request time, so the fare the rider saw is the fare charged.' },
+]} />
+
+<ChapterDone id="ch-cab" />
+
+<h2 id="comparison">Three problems side by side</h2>
+
+| | Wallet | Order book | Cab booking |
+|---|---|---|---|
+| What can go wrong | Money appears, vanishes, or moves twice | Wrong order matched, stale empty levels | Two rides, one driver |
+| The invariant | Ledger sums to zero; no overdraft | Book never crossed; FIFO inside a price | A driver is on at most one ride |
+| The key structure | `Account` with a lock; sender-scoped key map | `TreeMap<price, Deque<Order>>` per side | `AtomicReference<DriverStatus>` |
+| The atomic step | Both account locks, lowest id first | One lock on the book | `compareAndSet(AVAILABLE, ON_RIDE)` |
+| The seam | None yet (fees would be one) | None yet (order types would extend) | `MatchStrategy`, `FareStrategy`, ride state table |
+| Money / unit | Paise as long | Price in ticks as long | Paise as long, rounded once |
+| The follow-up | Split bill, BANK sharding | IOC, stops, O(1) cancel | Rating match, accept timeout, geo index |
+| SD link | <a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a> | One book per symbol (partitioning) | <a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a> + contention |
+
+The pattern across all three: **find the one place two requests can collide, make that place a single indivisible step, and let everything around it be boring.** A lock order, a lock, a compare-and-set: three different tools for the same sentence.
+
+<h2 id="quiz">Quiz · Check yourself</h2>
+
+<Quiz id="mm-quiz" title="Money and marketplace checkpoint" questions={[
+  { q: 'Your wallet locks the sender then the receiver. Under load, a payments test hangs forever. What is the most likely cause?', options: ['The ledger queue is full', 'A-to-B and B-to-A transfers hold one lock each and wait for the other', 'Integer overflow in the balance', 'The idempotency map is too large'], answer: 1, why: 'Opposite-direction transfers form a lock cycle. Always locking the smaller id first removes the cycle.', kind: 'failure' },
+  { q: 'A buy limit at 105 meets a resting sell at 100. At what price does it trade?', options: ['105, the taker’s price', '100, the resting order’s price', '102.5, the midpoint', 'Whichever order arrived first'], answer: 1, why: 'Trades execute at the resting order’s price; the buyer simply gets a better deal than asked for.', kind: 'predict' },
+  { q: 'Two riders request the only free driver at once. Which implementation is correct?', options: ['if (d.status() == AVAILABLE) d.setStatus(ON_RIDE)', 'synchronized on the strategy class', 'status.compareAndSet(AVAILABLE, ON_RIDE) and move to the next candidate on false', 'Sort drivers so the first one is always the same'], answer: 2, why: 'Checking and taking must be one atomic step. The CAS has exactly one winner; the loser moves on.', kind: 'scenario' },
+  { q: 'The mobile app retries a payment with the same key and a different amount. What should the wallet do?', options: ['Process it as a new payment', 'Return the old receipt silently', 'Reject it as a reused key with a different request', 'Apply the larger amount'], answer: 2, why: 'A key identifies one payment attempt. Returning the old receipt would hide a client bug; processing it would move extra money.', kind: 'tradeoff' },
+  { q: 'Why does the order book use a TreeMap of Deques rather than one PriorityQueue?', options: ['PriorityQueue cannot hold longs', 'The map gives best price in O(log n), the deque oldest-first in O(1), and cancel and depth are natural', 'Deques are thread safe', 'TreeMap avoids needing a lock'], answer: 1, why: 'The two-level structure mirrors price-time priority exactly and makes cancel and depth queries simple.', kind: 'tradeoff' },
+]} />
+
+<h2 id="drill-order">Drill order</h2>
+
+You have a round coming. Don't re-read; **type**. Close this page, set a timer, and build each from a blank file, using only the minute-by-minute plan.
+
+| Session | Problem | Time box | Pass mark |
+|---|---|---|---|
+| 1 | Cab booking (patterns plus CAS, the richest answer) | 75 min | Demo output matches; you can say the CAS and the stale-ranking sentence unaided |
+| 2 | Wallet | 70 min | Retry test and A-to-B / B-to-A storm both pass |
+| 3 | Order book | 70 min | The demo trades come out as `5@101, 3@101, 4@102` |
+| 4 | Wallet again, from blank, 50 min | 50 min | No peeking; ledger sums to zero |
+| 5 | The one you typed worst, plus its follow-up | 60 min | Follow-up lands without editing existing classes |
+| 6 | A random one, with a friend or the mock timer | 90 min | The real thing |
+
+If you can only do one session this week, do the wallet. It is the one most often asked, and its lock-ordering sentence transfers to every "two accounts, two resources, two seats" problem.
+
+<ChapterDone id="ch-drill" />

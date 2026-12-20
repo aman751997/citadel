@@ -18,6 +18,7 @@ export interface DsaPattern {
   title: string;
   fires: string; // "fires when" trigger summary
   lesson?: string; // slug of forged portal lesson
+  core?: boolean; // ★ the templates behind almost every coding round; the rest are lite (do if time allows)
   problems: DsaProblem[];
 }
 
@@ -25,7 +26,7 @@ const LSEARCH = 'https://www.lintcode.com/problem/?typeId=8&keyword=';
 
 export const DSA: DsaPattern[] = [
   {
-    id: 1, title: 'Arrays & Two Pointers', fires: 'sorted array, pair/triplet, in-place partition', lesson: 'two-pointers',
+    id: 1, core: true, title: 'Arrays & Two Pointers', fires: 'sorted array, pair/triplet, in-place partition', lesson: 'two-pointers',
     problems: [
       { name: 'Valid Palindrome', lc: 'valid-palindrome', sub: 'Opposite Ends', diff: 'E', trigger: 'Checking symmetry from both ends', done: true, b75: true },
       { name: 'Two Sum II — Input Array Is Sorted', lc: 'two-sum-ii-input-array-is-sorted', sub: 'Opposite Ends', diff: 'M', trigger: 'Sorted array + target sum pair', done: true },
@@ -42,7 +43,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 2, title: 'Sliding Window', fires: 'longest / shortest contiguous run', lesson: 'sliding-window',
+    id: 2, core: true, title: 'Sliding Window', fires: 'longest / shortest contiguous run', lesson: 'sliding-window',
     problems: [
       { name: 'Maximum Average Subarray I', lc: 'maximum-average-subarray-i', sub: 'Fixed Window', diff: 'E', trigger: 'Contiguous subarray of fixed size K', done: true },
       { name: 'Minimum Size Subarray Sum', lc: 'minimum-size-subarray-sum', sub: 'Variable Window', diff: 'M', trigger: 'Shortest run meeting a condition', done: true },
@@ -57,7 +58,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 3, title: 'Prefix Sum', fires: 'range-sum queries, subarray-sum = K', lesson: 'prefix-sum',
+    id: 3, core: true, title: 'Prefix Sum', fires: 'range-sum queries, subarray-sum = K', lesson: 'prefix-sum',
     problems: [
       { name: 'Range Sum Query — Immutable', lc: 'range-sum-query-immutable', sub: 'Standard 1D', diff: 'E', trigger: 'Many range-sum queries fast' },
       { name: 'Find Pivot Index', lc: 'find-pivot-index', sub: 'Standard 1D', diff: 'E', trigger: 'Left sum vs right sum of an index' },
@@ -67,7 +68,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 4, title: 'Intervals', fires: 'overlapping ranges, meeting rooms', lesson: 'intervals',
+    id: 4, core: true, title: 'Intervals', fires: 'overlapping ranges, meeting rooms', lesson: 'intervals',
     problems: [
       { name: 'Merge Intervals', lc: 'merge-intervals', sub: 'Merge & Insert', diff: 'M', trigger: 'Overlapping time periods', b75: true },
       { name: 'Insert Interval', lc: 'insert-interval', sub: 'Merge & Insert', diff: 'M', trigger: 'New range into sorted ranges', b75: true },
@@ -77,7 +78,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 5, title: 'Linked Lists', fires: 'pointer surgery, cycle, O(1) cache', lesson: 'linked-lists',
+    id: 5, core: true, title: 'Linked Lists', fires: 'pointer surgery, cycle, O(1) cache', lesson: 'linked-lists',
     problems: [
       { name: 'Linked List Cycle', lc: 'linked-list-cycle', sub: 'Fast & Slow', diff: 'E', trigger: 'Does it loop? (Tortoise & Hare)', b75: true },
       { name: 'Middle of the Linked List', lc: 'middle-of-the-linked-list', sub: 'Fast & Slow', diff: 'E', trigger: 'Exact center in one pass' },
@@ -93,7 +94,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 6, title: 'Binary Search', fires: 'sorted / minimize-the-max / log-time', lesson: 'binary-search',
+    id: 6, core: true, title: 'Binary Search', fires: 'sorted / minimize-the-max / log-time', lesson: 'binary-search',
     problems: [
       { name: 'Binary Search', lc: 'binary-search', sub: 'Standard', diff: 'E', trigger: 'O(log N) on sorted array' },
       { name: 'Search a 2D Matrix', lc: 'search-a-2d-matrix', sub: 'Standard', diff: 'M', trigger: 'Sorted 2D grid, rows flow sequentially' },
@@ -108,7 +109,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 7, title: 'Stacks', fires: 'nesting, next-greater/smaller, histogram', lesson: 'stacks',
+    id: 7, core: true, title: 'Stacks', fires: 'nesting, next-greater/smaller, histogram', lesson: 'stacks',
     problems: [
       { name: 'Valid Parentheses', lc: 'valid-parentheses', sub: 'Standard', diff: 'E', trigger: 'Matching nested pairs', b75: true },
       { name: 'Min Stack', lc: 'min-stack', sub: 'Standard', diff: 'M', trigger: 'O(1) minimum on a stack' },
@@ -120,7 +121,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 8, title: 'Heaps / Priority Queue', fires: 'K-th, running median, merge-K, scheduling', lesson: 'heaps',
+    id: 8, core: true, title: 'Heaps / Priority Queue', fires: 'K-th, running median, merge-K, scheduling', lesson: 'heaps',
     problems: [
       { name: 'Kth Largest Element in an Array', lc: 'kth-largest-element-in-an-array', sub: 'Top K', diff: 'M', trigger: 'Kth largest/smallest, unsorted' },
       { name: 'Top K Frequent Elements', lc: 'top-k-frequent-elements', sub: 'Top K', diff: 'M', trigger: 'Most frequent K', b75: true },
@@ -132,7 +133,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 9, title: 'Trees (DFS)', fires: 'path/height/LCA, rebuild tree', lesson: 'trees-dfs',
+    id: 9, core: true, title: 'Trees (DFS)', fires: 'path/height/LCA, rebuild tree', lesson: 'trees-dfs',
     problems: [
       { name: 'Invert Binary Tree', lc: 'invert-binary-tree', sub: 'DFS Basics', diff: 'E', trigger: 'Mirror left/right', b75: true },
       { name: 'Same Tree', lc: 'same-tree', sub: 'DFS Basics', diff: 'E', trigger: 'Structural equality', b75: true },
@@ -149,7 +150,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 10, title: 'Trees (BFS)', fires: 'row-by-row, right-side-view', lesson: 'trees-bfs',
+    id: 10, core: true, title: 'Trees (BFS)', fires: 'row-by-row, right-side-view', lesson: 'trees-bfs',
     problems: [
       { name: 'Binary Tree Level Order Traversal', lc: 'binary-tree-level-order-traversal', sub: 'Level Order', diff: 'M', trigger: 'Row by row (queue)', b75: true },
       { name: 'Zigzag Level Order Traversal', lc: 'binary-tree-zigzag-level-order-traversal', sub: 'Level Order', diff: 'M', trigger: 'Rows, alternating direction' },
@@ -157,7 +158,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 11, title: 'Graphs (Traversal)', fires: 'components, unweighted shortest, clone', lesson: 'graphs',
+    id: 11, core: true, title: 'Graphs (Traversal)', fires: 'components, unweighted shortest, clone', lesson: 'graphs',
     problems: [
       { name: 'Number of Islands', lc: 'number-of-islands', sub: 'Grid / Islands', diff: 'M', trigger: 'Connected 1s / components', b75: true },
       { name: 'Max Area of Island', lc: 'max-area-of-island', sub: 'Grid / Islands', diff: 'M', trigger: 'Largest component in grid' },
@@ -184,7 +185,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 13, title: 'Backtracking', fires: '"generate all", constraint satisfaction', lesson: 'backtracking',
+    id: 13, core: true, title: 'Backtracking', fires: '"generate all", constraint satisfaction', lesson: 'backtracking',
     problems: [
       { name: 'Subsets', lc: 'subsets', sub: 'Subsets', diff: 'M', trigger: 'All include/exclude combos' },
       { name: 'Subsets II', lc: 'subsets-ii', sub: 'Subsets', diff: 'M', trigger: 'Unique subsets with duplicates' },
@@ -198,7 +199,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 14, title: '1-D Dynamic Programming', fires: 'linear state, decode-ways, coin-change', lesson: 'dp-1d',
+    id: 14, core: true, title: '1-D Dynamic Programming', fires: 'linear state, decode-ways, coin-change', lesson: 'dp-1d',
     problems: [
       { name: 'Climbing Stairs', lc: 'climbing-stairs', sub: 'Fibonacci Style', diff: 'E', trigger: 'State from last 2 steps', b75: true },
       { name: 'House Robber (I & II)', lc: 'house-robber', sub: 'Fibonacci Style', diff: 'M', trigger: 'Max sum, no adjacent picks', b75: true },
@@ -255,7 +256,7 @@ export const DSA: DsaPattern[] = [
     ],
   },
   {
-    id: 19, title: 'Hashing & Sets', fires: 'anagrams, longest-consecutive, O(1) lookup', lesson: 'hashing',
+    id: 19, core: true, title: 'Hashing & Sets', fires: 'anagrams, longest-consecutive, O(1) lookup', lesson: 'hashing',
     problems: [
       { name: 'Contains Duplicate', lc: 'contains-duplicate', sub: 'Dedup', diff: 'E', trigger: 'Set size vs array size' },
       { name: 'Valid Anagram', lc: 'valid-anagram', sub: 'Frequency Map', diff: 'E', trigger: 'Same char multiset' },

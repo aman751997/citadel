@@ -75,4 +75,9 @@ export const MODULES: ModuleDef[] = [
     tagline: 'Your day-job edge. Unlocks: ChatGPT serving, RAG, LLM gateways, flags, recsys — the rising tier.',
     planned: [],
   },
+  {
+    id: 13, icon: '🐉', title: 'Boss Fights',
+    tagline: 'Every pattern in one design, under pressure. Food delivery on IPL-final night, an AI research agent on launch day, and six newer 2026 questions as speed rounds.',
+    planned: [],
+  },
 ];

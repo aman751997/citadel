@@ -1,0 +1,905 @@
+---
+title: 'Boss Fight I · Swiggy/Zomato Food Delivery, End to End'
+description: 'The capstone. IPL final and Diwali night in Bengaluru, orders at 12x normal, and every pattern from modules 1 to 11 has to show up in one design: estimation, geospatial search, contention, sagas and queues, rider matching, live tracking, fan-out, rate limiting, time-series surge pricing and a region failure.'
+module: 13
+order: 1
+minutes: 90
+---
+import PatternHub from '../components/PatternHub.astro';
+import Part from '../components/Part.astro';
+import Figure from '../components/Figure.astro';
+import Mermaid from '../components/Mermaid.astro';
+import Reveal from '../components/Reveal.astro';
+import Quiz from '../components/Quiz.astro';
+import ChapterDone from '../components/ChapterDone.astro';
+import LessonProgress from '../components/LessonProgress.astro';
+import RevisionCards from '../components/RevisionCards.astro';
+import AnswerModes from '../components/AnswerModes.astro';
+import MockInterview from '../components/MockInterview.astro';
+import { BASE } from '../paths';
+
+<PatternHub
+  pattern="sd-boss-food-delivery"
+  start="prologue"
+  logline="One night, ten things go wrong, and each one is the exact problem a pattern from an earlier module was built for. You are the architect, an interviewer keeps pushing, and by the end every pattern has appeared in one whiteboard."
+  cast={[
+    { name: 'You', role: 'The architect on call' },
+    { name: 'Meera', role: 'Staff engineer interviewer. Friendly voice, sharp questions, never lets a vague word pass' },
+  ]}
+  parts={[
+    { name: 'Part One · Before the rush', description: 'Size the night, then make the front door fast.', links: [['scale', 'Round 1 · How big is tonight?'], ['discovery', 'Round 2 · Restaurants near me']] },
+    { name: 'Part Two · The order', description: 'Money, stock, the saga and the rider.', links: [['place-order', 'Round 3 · The last biryani'], ['saga', 'Round 4 · The order saga'], ['matching', 'Round 5 · One order, one rider']] },
+    { name: 'Part Three · The live night', description: 'The map, the notifications, the prices.', links: [['tracking', 'Round 6 · 500K moving dots'], ['notify', 'Round 7 · 10M notifications'], ['surge', 'Round 8 · Surge and ETA']] },
+    { name: 'Part Four · When it breaks', description: 'A region goes dark, then everything on one board.', links: [['region', 'Round 9 · Mumbai is down'], ['whiteboard', 'Round 10 · The full whiteboard']] },
+  ]}
+  extras={[['interview-script', 'Say it in the room'], ['cheat-sheet', 'Cheat sheet']]}
+  routes={[
+    { href: '#prologue', title: '🔥 Play the night', text: 'Ten rounds, one incident each' },
+    { href: '#whiteboard', title: '🗺️ Jump to the picture', text: 'Pattern to where it appeared' },
+    { href: '#interview-script', title: '🎤 Say it in the room', text: 'Three answer depths and a hard mock' },
+  ]}
+  note="This is a capstone. Every round names the earlier lesson that owns the pattern; if a round feels shaky, follow the link, read that chapter, and come back. Do the predict-first quiz before you read each fix. Money is in INR, SQL is MySQL 8, and every number is an assumption stated out loud, because stating assumptions is the skill being tested."
+/>
+
+<LessonProgress />
+
+<h2 id="prologue">Prologue · 8:00 PM, the worst possible night</h2>
+
+It is the IPL final, and it is also the night of Diwali. Half of Bengaluru is on a sofa with family, nobody wants to cook, and everybody opens the app in the same ten minutes. Your dashboard shows orders at **12 times a normal evening**.
+
+Meera, a staff engineer who will interview you tonight, pulls a chair over. "Walk me through this system as if it is on fire. I will keep making it worse. Every time, tell me which pattern you are reaching for and why."
+
+That is the whole game. Each round below is one thing going wrong:
+
+| Round | What breaks | The pattern that fixes it |
+|---|---|---|
+| 1 | Nobody knows how big tonight is | Estimation and the delivery framework |
+| 2 | "Restaurants near me" melts the database | Geospatial index, search, caching |
+| 3 | Two people buy the last biryani, one taps pay twice | Contention, idempotency |
+| 4 | A restaurant accepts, then goes silent | Async jobs, queues, saga |
+| 5 | Two riders are sent the same order | Geospatial plus contention |
+| 6 | 500K moving dots on customer maps | Realtime, partitioning |
+| 7 | 10M "your order is coming" messages | Fan-out, rate limiting |
+| 8 | Prices and ETAs must follow demand | Time-series windows |
+| 9 | The Mumbai region dies at 8:15 | Partitioning, replication, degradation |
+| 10 | Draw it all | Every module in one picture |
+
+**How to use this page.** In each round, read the incident, answer the predict-first quiz *before* reading the fix, then read how the pattern solves it. If you can say the fix out loud before reading it, that pattern is yours. If not, follow the link, because the lesson linked there is the one that owns it.
+
+**The shape of the product.** Three actors and one order. A **customer** browses restaurants and places an order. A **restaurant** accepts it and cooks. A **rider** collects and delivers it. Tonight we design the backend for all three, in one city first (Bengaluru), then the whole country.
+
+<Quiz id="boss-prologue" title="Warm-up · what is this problem really?" questions={[
+  {
+    kind: 'scenario',
+    q: 'Meera asks: "Is food delivery one hard problem or several?" Which framing will you carry through the rest of the night?',
+    options: [
+      'One hard problem: a single large service with a very fast database underneath',
+      'Many small problems that each match a known pattern, joined by one order lifecycle and glued with events',
+      'Mostly a mobile problem: if the apps are efficient the backend load stays small',
+    ],
+    answer: 1,
+    why: 'Capstone problems are a stack of familiar patterns. Seniors spot which pattern each sub-problem is and say so out loud.',
+    explain: [
+      'A single service with a fast database cannot fix a race on the last biryani, a silent restaurant, and a region failure at once, because each needs a different mechanism.',
+      'Right. Search, money, matching, tracking, notifications and pricing have different consistency and scale needs, so they get different tools.',
+      'Efficient apps do not reduce the number of orders, riders or location pings; the load is server-side and arrives at the same rate.',
+    ],
+  },
+]} />
+
+<ChapterDone id="prologue" />
+
+<Part n="Part One" title="Before the rush">
+
+Size the night, then make the front door fast.
+
+</Part>
+
+<h2 id="scale">Round 1 · How big is tonight?</h2>
+
+**Meera:** "Before any boxes: how many orders per second are we really talking about? And how many location updates? Show the arithmetic."
+
+This is the first step of the delivery framework, and it is where weak answers start drawing boxes with no numbers. Follow the <a href={`${BASE}sd/lessons/delivery-framework/`}>delivery framework</a> order: requirements, then estimation, then design. Say your assumptions first, so Meera can correct them.
+
+<Quiz id="boss-r1" title="Predict first · orders per second" questions={[
+  {
+    kind: 'tradeoff',
+    q: 'Assume the platform does 1M orders a day nationwide on a normal day, and 40% of them land in the three-hour dinner window. Tonight is 12 times a normal dinner peak. Roughly how many orders per second must tonight handle at peak?',
+    options: [
+      'About 12 orders a second: 1M a day is about 12 a second, so it is just an average',
+      'About 450 orders a second: 400K orders in 10,800 seconds is about 37 a second, times 12',
+      'About 5,000 orders a second: peak traffic is always 10 times the average daily rate',
+    ],
+    answer: 1,
+    why: 'The daily average hides the dinner peak. Convert the window to seconds first, then apply the multiplier. 400,000 / 10,800 is about 37; 37 x 12 is about 450.',
+    explain: [
+      '1M / 86,400 is indeed about 12 a second, but that treats the day as flat. Orders cluster in meal windows, so the peak is far above the daily mean.',
+      'Correct. About 450 orders a second at peak. Design for roughly 2x that (900) as headroom, and say that you did.',
+      'A fixed 10x rule of thumb has no basis here; the window and the multiplier were given, so use them.',
+    ],
+  },
+]} />
+
+**The numbers, assumptions out loud.** Every figure below is an assumption for tonight, not a published statistic.
+
+| Quantity | Assumption | Result |
+|---|---|---|
+| Orders per day (normal) | 1M nationwide | |
+| Dinner window share | 40% in 3 hours (10,800 s) | 400K / 10,800 = about **37 orders/s** |
+| Tonight's multiplier | 12x | about **450 orders/s**, plan for 900 |
+| Order lifetime | about 35 min (21 min waiting and cooking, 15 min delivery) | |
+| Orders in flight | 450 x 2,100 s | about **950K** open orders |
+| Orders being delivered | 450 x 900 s | about **405K** |
+| Riders online | 500K | each pings every 4 s |
+| Location pings | 500,000 / 4 | **125,000 pings/s** |
+| Ping size | about 100 B | 12.5 MB/s, about 1 TB a day if kept |
+| Browse traffic | 25 browse sessions per order, 3 calls each | 450 x 25 x 3 = about **34K reads/s** |
+
+Two things stand out. Writes to the order database are small: 450 a second is easily one primary with replicas. But **location pings are 125K writes a second**, almost 300 times the order rate, and they do not need a durable relational row each. That single observation will shape Rounds 5, 6 and 8: keep orders in MySQL, keep the latest rider position in memory, and stream the history.
+
+<Reveal q="Why do we say 'plan for 900' when the math says 450?">
+
+Because tonight's multiplier is an estimate, and queues and failover also need headroom. A common rule is to provision for 2x the estimated peak and to say the number aloud. If you also state which part scales with orders (MySQL writes, payments) and which with riders (pings), Meera sees you know the load is not one number.
+
+</Reveal>
+
+**Requirements, short and sharp.** In scope: discover restaurants, place and pay, restaurant accepts, rider assigned, live tracking, notifications. Out of scope tonight: refunds UI, ratings, restaurant onboarding. Non-functional: **never take money for an order that cannot be fulfilled, never assign one order to two riders, tracking may be 4 to 8 seconds stale, discovery p99 under 300 ms, order placement 99.95% available.**
+
+Notice the consistency split. Money and assignment need strong consistency. Tracking and search can be eventually consistent. Saying that split out loud earns more marks than any diagram.
+
+Links to revisit: <a href={`${BASE}sd/lessons/estimation/`}>Estimation</a> and the <a href={`${BASE}sd/lessons/delivery-framework/`}>delivery framework</a>.
+
+<RevisionCards id="boss-r1-cards" cards={[
+  { front: 'Peak orders per second tonight, and how?', back: '1M/day, 40% in 10,800 s dinner window is 37/s; times 12 is about 450/s. Provision about 900.' },
+  { front: 'Which load dwarfs the order rate?', back: 'Rider location pings: 500K riders every 4 s is 125,000 writes/s, almost 300 times the order rate.' },
+  { front: 'What is the consistency split?', back: 'Strong for money and rider assignment. Eventual (seconds stale) for search results and tracking.' },
+]} />
+
+<ChapterDone id="scale" />
+
+<h2 id="discovery">Round 2 · "Restaurants near me"</h2>
+
+**Meera:** "8:05 PM. 34,000 reads a second, and every one says: show me restaurants near this latitude and longitude that are open, with a menu I can search. Your MySQL CPU is at 100%. Go."
+
+The naive query is the trap:
+
+```sql
+-- Computes distance for every restaurant in the table. Cannot use a normal index.
+SELECT id FROM restaurants
+ WHERE SQRT(POW(lat - :lat, 2) + POW(lng - :lng, 2)) < 0.03 AND is_open = 1;
+```
+
+<Quiz id="boss-r2" title="Predict first · how do we find nearby restaurants?" questions={[
+  {
+    kind: 'scenario',
+    q: 'A customer in Koramangala opens the app. You have 200K restaurants nationwide. What is the right way to find the open ones within about 4 km?',
+    options: [
+      'Add a composite index on (lat, lng) and query a bounding box with BETWEEN on both columns',
+      'Convert location to a geohash or H3 cell id, look up that cell and its neighbours in an index, then rank and filter the few hundred candidates',
+      'Cache the result per customer id for an hour so each customer only runs the query once',
+    ],
+    answer: 1,
+    why: 'A cell id turns a two-dimensional range into a few equality lookups. You fetch the centre cell plus its ring of neighbours, which covers the radius, then filter exactly.',
+    explain: [
+      'A B-tree can use only one range column well; the second range cannot use the index, so the box scan still touches far too many rows, and it misses the grid edge problem too.',
+      'Correct. Cell ids are the geospatial pattern: bucket the world, look up neighbours, then refine. Also add the neighbour ring so edges do not lose restaurants.',
+      'Per-customer caching barely helps because each customer moves and the hit rate is low; the cache should key on the area (the cell), shared by everyone in it.',
+    ],
+  },
+]} />
+
+This is the <a href={`${BASE}sd/lessons/pattern-geospatial/`}>geospatial pattern</a>. Bucket the map into cells. For restaurants (they rarely move) a **geohash** of precision 5 (about 5 km by 5 km) or an **H3** resolution around 8 to 9 works. Store `cell_id` on each restaurant row and index it. A query becomes:
+
+```sql
+-- MySQL 8: cell_id is an indexed column; :cells holds the centre cell plus its neighbours
+SELECT id, name, lat, lng, rating
+  FROM restaurants
+ WHERE cell_id IN (:cells) AND is_open = 1;
+```
+
+A few hundred rows come back, and the service computes exact distance and ranks. **Edge rule:** always query the neighbour ring, otherwise a customer standing at a cell border loses the restaurant ten metres away.
+
+**Layer two: search.** The customer also types "biryani" or "paneer". That is text search with a location filter, so use the <a href={`${BASE}sd/lessons/search/`}>search pattern</a>: an inverted index (Elasticsearch or OpenSearch) over menu items, with a geo filter on the same cell ids. The database stays the source of truth; the index is a derived copy, updated from change events, and may lag a few seconds. A restaurant that just ran out of an item is handled in Round 3, not here, because search is allowed to be slightly wrong and the order flow is not.
+
+**Layer three: cache.** Read these numbers: 34K reads/s, but the number of distinct *cells* in Bengaluru is only a few thousand. So cache the response **per cell and per filter** (for example cell, veg-only, sort) with a short TTL of 30 to 60 seconds, as in the <a href={`${BASE}sd/lessons/caching/`}>caching lesson</a>. Hit rate becomes very high, because ten thousand people in one neighbourhood ask nearly the same question.
+
+<Reveal q="A restaurant goes offline (kitchen shut) but the cached page says open for 60 seconds. Bug?">
+
+Tolerable, as long as the **order step re-checks it**. Staleness is a product decision: a 60 second stale list costs a few failed attempts, while a cache miss storm costs the whole page. Say you accept stale reads for browsing and enforce truth at the write (Round 3). For urgent changes (a restaurant closing now) publish an invalidation event that deletes that cell's cache key.
+
+</Reveal>
+
+**Pushback you will hear.** "What about a big cache stampede when the TTL expires on a hot cell?" Answer with request coalescing (one rebuild per key, others wait) and a jittered TTL, both from the caching lesson.
+
+<RevisionCards id="boss-r2-cards" cards={[
+  { front: 'Why does a plain (lat, lng) index fail?', back: 'A B-tree handles one range dimension well. Use a cell id (geohash or H3) so a 2D area becomes a few equality lookups.' },
+  { front: 'What is the neighbour ring for?', back: 'A customer near a cell border would otherwise miss restaurants in the adjacent cell. Always query the centre plus neighbours.' },
+  { front: 'Three layers for discovery?', back: 'Cell index for nearby, inverted index for text with a geo filter, and a per-cell short-TTL cache so thousands share one answer.' },
+  { front: 'Where is staleness allowed and where not?', back: 'Allowed in browse and search. Not allowed at order placement, which re-checks open status and stock.' },
+]} />
+
+<ChapterDone id="discovery" />
+
+<Part n="Part Two" title="The order">
+
+Money, stock, the saga and the rider.
+
+</Part>
+
+<h2 id="place-order">Round 3 · The last biryani and the double tap</h2>
+
+**Meera:** "8:15 PM. Dum biryani at one very popular restaurant has exactly 1 portion left. 400 people have it in the cart. Also: a customer's network is bad, she taps Pay, nothing happens, she taps again. What do you charge her? And who gets the biryani?"
+
+Two bugs, one family, both from the <a href={`${BASE}sd/lessons/pattern-contention/`}>contention lesson</a>. **Contention** is many people fighting for one scarce thing. **Duplication** is one person's intent arriving twice.
+
+<Quiz id="boss-r3" title="Predict first · who gets the last portion?" questions={[
+  {
+    kind: 'failure',
+    q: 'Your code reads stock, checks it is above zero in Java, then writes stock minus one. 400 requests arrive in the same second. What happens?',
+    options: [
+      'Nothing bad: Spring transactions make the read and the write atomic together',
+      'Many requests read stock 1, all pass the check, all write, and you oversell; the fix is one conditional UPDATE and checking the row count',
+      'Only the first request succeeds because MySQL serialises all writes to a table',
+    ],
+    answer: 1,
+    why: 'Read, decide in the app, write back leaves a gap. The check must live inside the write: UPDATE ... WHERE stock > 0, then look at the affected row count.',
+    explain: [
+      'At default REPEATABLE READ, plain SELECTs do not lock rows, so a transaction does not close the gap between your check and your write.',
+      'Correct. Make the database do check and change in one statement. Row count 1 means you won; 0 means sold out.',
+      'InnoDB locks per row, not per table, and it cannot know your Java check was meant to guard that write. Without a condition each writer just overwrites.',
+    ],
+  },
+  {
+    kind: 'scenario',
+    q: 'The customer taps Pay twice. Which mechanism makes the second tap harmless?',
+    options: [
+      'Disable the Pay button in the app after the first tap',
+      'An idempotency key generated by the client for this checkout, claimed atomically on the server with a UNIQUE constraint, replaying the stored response',
+      'Wrap the payment call in a distributed lock keyed by customer id',
+    ],
+    answer: 1,
+    why: 'The app can retry from a flaky network without the user touching anything, so only a server-side key makes the repeat safe. The unique key plus stored response gives the same answer both times.',
+    explain: [
+      'A client-side button guard fails on reinstall, a retry from a proxy, or a second device. It is a UX nicety, not a guarantee.',
+      'Correct. The key makes one intent into one charge and one order, no matter how many times it arrives.',
+      'A lock only serialises the two requests; the second still runs after the first finishes and would charge again. Locks prevent overlap, not repetition.',
+    ],
+  },
+]} />
+
+**Fix 1 · the last biryani.** Stock lives in the restaurant's menu item row. Reserve it with one statement:
+
+```sql
+-- MySQL 8. Returns 1 row changed if you got a portion, 0 if sold out.
+UPDATE menu_items
+   SET stock = stock - :qty
+ WHERE restaurant_id = :r AND item_id = :i AND stock >= :qty AND is_available = 1;
+```
+
+If 400 requests race, InnoDB takes a row lock for each update in turn; the first sets stock to 0, the other 399 see `stock >= 1` false and change zero rows. No Java lock, no read-then-write gap. Rows-affected is the truth.
+
+For an order with several items, reserve all in **one transaction**, in a fixed item order (always lowest item id first) to avoid deadlocks, and roll back if any line fails. Each reservation carries an expiry (say 10 minutes), because a customer who abandons checkout must not hold stock forever; a "held, not sold" pattern the contention lesson calls holds.
+
+**Fix 2 · the double tap.** The client creates an idempotency key (a UUID) when the checkout screen opens, and sends it on the create-order call.
+
+```sql
+CREATE TABLE orders (
+  order_id      BIGINT PRIMARY KEY,
+  customer_id   BIGINT NOT NULL,
+  idem_key      CHAR(36) NOT NULL,
+  request_hash  CHAR(64) NOT NULL,   -- stops the same key being reused for a different cart
+  status        VARCHAR(24) NOT NULL,
+  total_paise   BIGINT NOT NULL,
+  created_at    DATETIME(3) NOT NULL,
+  UNIQUE KEY uq_cust_idem (customer_id, idem_key)
+);
+```
+
+The second tap hits the unique key. Instead of failing, the server loads the stored order and returns the *same* response, so both taps see one order. If the hash differs (same key, different cart) return 422, because that is a client bug, not a retry.
+
+**Fix 3 · payment is a state machine, not a call.** The payment gateway call can time out, leaving you not knowing whether she was charged. Model it:
+
+`CREATED -> PAYMENT_PENDING -> PAID` or `PAYMENT_FAILED`, plus an explicit **UNKNOWN** state after a timeout. Retry the gateway with the **same idempotency key** you give them; a reconciliation job resolves UNKNOWN by asking the gateway for the final state. Never assume failure on a timeout, and never take money before stock is reserved. Order of operations: reserve stock (with expiry), authorise payment, confirm order, capture on restaurant accept.
+
+<Reveal q="Why authorise first and capture later instead of charging straight away?">
+
+If the restaurant rejects or goes silent (Round 4), you want to release the customer's money without a refund flow. An **authorisation** only holds the amount; voiding it is cheap and instant. A **capture** moves money and a refund takes days. So capture when the restaurant accepts, void on every failure path before that.
+
+</Reveal>
+
+<RevisionCards id="boss-r3-cards" cards={[
+  { front: 'How do you stop overselling the last portion?', back: 'One conditional UPDATE: SET stock = stock - qty WHERE stock >= qty, and read the affected row count. No read-then-write gap.' },
+  { front: 'Why a fixed item order inside the reservation transaction?', back: 'Always locking rows in the same order prevents two carts deadlocking on each other.' },
+  { front: 'How does idempotency work in the order table?', back: 'Client key plus UNIQUE (customer_id, idem_key). A repeat returns the stored response. A different request hash under the same key is rejected.' },
+  { front: 'What are the payment states and why UNKNOWN?', back: 'CREATED, PENDING, PAID, FAILED, UNKNOWN. A timeout does not mean failure, so reconcile with the gateway using the same key.' },
+  { front: 'Authorise then capture: why?', back: 'Voiding an authorisation is instant and free if the restaurant rejects. Refunding a capture is slow.' },
+]} />
+
+<ChapterDone id="place-order" />
+
+<h2 id="saga">Round 4 · The order saga</h2>
+
+**Meera:** "Order is paid. Now the restaurant tablet is supposed to accept. The restaurant is slammed and does not respond. Meanwhile the rider assignment service is slow. Stock is reserved, money is authorised, a customer is staring at a spinner. Who cleans up, and when?"
+
+An order is not one database transaction. It crosses services: orders, restaurants, payments, riders, notifications. You cannot hold one lock across all of them. The answer is a **saga**: a sequence of local steps, each with a **compensating action** if a later step fails or never answers. The steps run asynchronously on queues, as in the <a href={`${BASE}sd/lessons/pattern-async-jobs/`}>async jobs pattern</a> and <a href={`${BASE}sd/lessons/queues-streams/`}>queues and streams</a>.
+
+<Quiz id="boss-r4" title="Predict first · the silent restaurant" questions={[
+  {
+    kind: 'failure',
+    q: 'The order is PAID, the restaurant never taps Accept, and no failure event is ever sent. What guarantees the customer is not stuck forever?',
+    options: [
+      'The customer app polls and shows an error after a while; nothing else is needed',
+      'A durable timeout: when the order enters AWAITING_RESTAURANT, a delayed job is scheduled, and when it fires with the order still waiting it runs compensation (void payment, release stock, notify)',
+      'Increase the restaurant tablet\'s volume so staff notice',
+    ],
+    answer: 1,
+    why: 'Silence is not an event. The only way to react to "nothing happened" is a timer stored durably outside the process, so the failure path runs even if every server restarted meanwhile.',
+    explain: [
+      'A client-side message does not release the money or the stock, and the app may be closed. The system itself must resolve the order.',
+      'Correct. A scheduled timeout is part of every saga step that waits on a human or an external system.',
+      'Operations help, but a design that depends on a person noticing has no guarantee.',
+    ],
+  },
+  {
+    kind: 'tradeoff',
+    q: 'Your service writes the order to MySQL, then publishes OrderPaid to RabbitMQ. The process crashes between the two. What happens and what is the fix?',
+    options: [
+      'Nothing: RabbitMQ will notice the missing message and ask again',
+      'The order is saved but the event is lost, so nobody acts on it; write the event in the same transaction to an outbox table and let a relay publish it at least once',
+      'Publish first, then write to MySQL, so the event can never be lost',
+    ],
+    answer: 1,
+    why: 'Two systems cannot commit together. Put the event in the same database transaction as the state change (outbox), then publish from there with retries; consumers must tolerate duplicates.',
+    explain: [
+      'A broker only knows messages it received; it cannot know one was never sent.',
+      'Correct. The outbox makes "state changed" and "event recorded" atomic. The relay publishes at least once and consumers dedupe by event id.',
+      'Publish-first creates the opposite bug: an event for an order that was never saved, so downstream acts on a ghost.',
+    ],
+  },
+]} />
+
+**The saga for one order.** Each state change is a conditional update (`UPDATE orders SET status='X' WHERE id=? AND status='Y'`), which also stops two workers moving the order twice.
+
+<Figure caption="The happy path is the top row. Every downward arrow is a timeout or rejection that triggers compensation. Each box is a durable status; each arrow is an event from the outbox.">
+  <Mermaid code={`flowchart LR
+    A["PLACED\nstock held"] --> B["PAID\nauthorised"]
+    B --> C["AWAITING_RESTAURANT\ntimer 3 min"]
+    C --> D["ACCEPTED\ncapture payment"]
+    D --> E["FINDING_RIDER\ntimer 6 min"]
+    E --> F["RIDER_ASSIGNED"]
+    F --> G["PICKED_UP"]
+    G --> H["DELIVERED"]
+    C -. "timeout or reject" .-> X["CANCELLED\nvoid payment\nrelease stock\nnotify"]
+    E -. "no rider" .-> Y["CANCELLED after accept\nrefund + restaurant paid for prep"]`} />
+</Figure>
+
+**The three tools that make it safe.**
+
+1. **Outbox plus relay.** Orders table and an `outbox(event_id, order_id, type, payload, published_at)` table are written in one MySQL transaction. A small relay reads unpublished rows and publishes to RabbitMQ, marking them sent. Delivery is at least once.
+2. **Idempotent consumers.** Every event has an id; each consumer keeps `processed_events(event_id)` with a unique key or applies a conditional status change, so a redelivery does nothing. "Exactly once" does not exist on a network; **at-least-once plus idempotency gives effectively once.**
+3. **Retry, dead-letter, alarm.** A failed consumer retries with exponential backoff and jitter. After N attempts the message moves to a **dead-letter queue** (DLQ), which pages a human with the order id. Without a DLQ one poison message blocks a queue forever.
+
+**Timeouts as delayed jobs.** RabbitMQ can do this with a delay queue (per-message TTL plus dead-letter exchange back to a work queue) or you can use a scheduler table polled every few seconds: `SELECT ... WHERE fire_at <= NOW() AND status='PENDING' ... FOR UPDATE SKIP LOCKED`. When the timer fires, it re-reads the order: if it already advanced, do nothing; otherwise compensate. A timer must be **safe to fire late and safe to fire twice**.
+
+<Reveal q="Restaurant accepts at second 179 and the timeout fires at second 180. Who wins?">
+
+The conditional update decides. The accept does `UPDATE orders SET status='ACCEPTED' WHERE id=? AND status='AWAITING_RESTAURANT'`; the timeout does `UPDATE orders SET status='CANCELLED' WHERE id=? AND status='AWAITING_RESTAURANT'`. Whichever runs first changes one row; the other changes zero rows and stops. The loser must also tell the restaurant tablet "too late" so a cook does not start a cancelled order. Same tool as Round 3, now applied to a state machine.
+
+</Reveal>
+
+<RevisionCards id="boss-r4-cards" cards={[
+  { front: 'What is a saga?', back: 'A chain of local transactions across services where each step has a compensating action for failure, run asynchronously over events.' },
+  { front: 'Why the outbox?', back: 'State change and event are written in one DB transaction, then a relay publishes at least once. Avoids "saved but never announced".' },
+  { front: 'How do you react to a silent restaurant?', back: 'A durable delayed timer on every waiting state; on firing it re-checks status and runs compensation if still waiting.' },
+  { front: 'What is a DLQ for?', back: 'Messages that keep failing move aside after N retries and alert a human, so one poison message cannot block the queue.' },
+  { front: 'How do accept and timeout not both win?', back: 'Both are conditional status updates with WHERE status = current state. Only one changes a row.' },
+]} />
+
+<ChapterDone id="saga" />
+
+<h2 id="matching">Round 5 · One order, one rider</h2>
+
+**Meera:** "Order accepted. Now find a rider. 450 orders a second, 500K riders. Show me how two riders do not both get sent to the same restaurant for the same order, and how one rider is not handed two orders at once if they can carry only one."
+
+Matching needs two patterns together: **geospatial** to find candidates and **contention** to make the choice exactly once.
+
+<Quiz id="boss-r5" title="Predict first · who is the rider?" questions={[
+  {
+    kind: 'scenario',
+    q: 'You pick the five nearest idle riders and send the offer to all five at once. Two of them tap Accept within 100 ms of each other. How do you make sure exactly one gets the order?',
+    options: [
+      'Trust the first request to arrive at the server because network order is reliable',
+      'Make acceptance a conditional update on the order (WHERE rider_id IS NULL) and tell the others it is gone based on the row count',
+      'Put a global lock around all rider acceptances in the city so they happen one at a time',
+    ],
+    answer: 1,
+    why: 'The choice is a race on one field of one order. A conditional write picks one winner and costs a single indexed update, with no lock that serialises everyone.',
+    explain: [
+      'Arrival order is not guaranteed, and two app servers may process them in either order. You need a rule enforced where the data lives.',
+      'Correct. Row count 1 means you won; 0 means someone else did. Same tool as the last biryani.',
+      'A city-wide lock turns 450 matches a second into a queue. Contention is per order, so lock (or condition) per order only.',
+    ],
+  },
+]} />
+
+**Step 1 · candidates (geospatial).** Riders move, so a database is the wrong place for their live position. Keep each rider's latest location in an in-memory index keyed by cell: for example, Redis with one set per H3 cell (`riders:cell:8828308281fffff` holds idle rider ids) plus a hash `rider:{id}` with position and last-seen time. To find riders for a restaurant, take its cell and the neighbour ring, read those sets, drop riders not seen in 30 seconds, then rank by estimated pickup time, not straight-line distance (a rider 400 m away across a flyover may be slower). Redis `GEOSEARCH` is a fine alternative. Details in the <a href={`${BASE}sd/lessons/pattern-geospatial/`}>geospatial lesson</a>.
+
+**Step 2 · offers, one at a time.** Instead of blasting five riders, offer to the best rider with a **15-second window**; if declined or silent, offer to the next. This reduces the conflict rate to near zero and also lets you batch two nearby orders onto one rider later. Offering to several at once is a throughput trade-off you can mention: faster matches, more races.
+
+**Step 3 · claiming (contention).** Two rows must change together: the order gets the rider, and the rider is no longer idle.
+
+```sql
+-- 1. Claim the rider: only if idle (or their previous lease expired)
+UPDATE riders
+   SET current_order = :order, lease_until = NOW(3) + INTERVAL 20 SECOND
+ WHERE rider_id = :rider AND (current_order IS NULL OR lease_until < NOW(3));
+-- 0 rows? Rider taken. Try the next candidate.
+
+-- 2. Claim the order: only if nobody has it yet
+UPDATE orders
+   SET rider_id = :rider, status = 'RIDER_ASSIGNED'
+ WHERE order_id = :order AND rider_id IS NULL AND status = 'FINDING_RIDER';
+-- 0 rows? Order was already taken or cancelled. Release the rider claim.
+```
+
+Order of claims matters: claim the rider first (a lease with expiry), then the order, and on failure of the second undo the first. The **lease** means a crashed matching worker cannot leave a rider locked forever; it just expires. If riders and orders live on different shards, this is a tiny saga, not a distributed transaction.
+
+<Reveal q="A rider accepts, then their phone loses signal for two minutes. Do you keep the claim?">
+
+Keep it while the lease keeps being renewed by pings. If pings stop for, say, 60 seconds, expire the lease, set the order back to FINDING_RIDER, and let the matcher offer it again. Say that a late "I arrived" from the first rider is rejected because the order's rider id changed, which is why every rider action carries the order version or checks `rider_id` in its WHERE clause. This is the fencing idea from the contention lesson: an old holder cannot act after the lease moved on.
+
+</Reveal>
+
+<RevisionCards id="boss-r5-cards" cards={[
+  { front: 'Where does a rider live position belong?', back: 'In memory (Redis cell sets or GEO), not in MySQL. Riders ping every 4 s; the database holds orders and assignments.' },
+  { front: 'Why rank by ETA rather than distance?', back: 'Roads, one-ways and traffic make straight-line distance misleading.' },
+  { front: 'Why offer one rider at a time?', back: 'Near-zero conflicts and room to batch; trade-off is slightly slower matching versus blasting five.' },
+  { front: 'How is one order given to exactly one rider?', back: 'Conditional UPDATE on the order WHERE rider_id IS NULL, plus a leased claim on the rider; undo the first claim if the second fails.' },
+  { front: 'What does the lease protect against?', back: 'A crashed worker or silent rider leaving a claim forever. It expires and the order returns to matching.' },
+]} />
+
+<ChapterDone id="matching" />
+
+<Part n="Part Three" title="The live night">
+
+The map, the notifications, the prices.
+
+</Part>
+
+<h2 id="tracking">Round 6 · 500K moving dots</h2>
+
+**Meera:** "9:00 PM. 405K orders are being delivered. About half those customers are watching the map. Riders ping every 4 seconds. Walk me from a rider's phone to a customer's screen. How many connections? How do you scale it?"
+
+Use the numbers from Round 1. Inbound pings: 125K per second. Customers watching: about 200K sockets at once. Each customer needs their own rider's position only. That is a <a href={`${BASE}sd/lessons/pattern-realtime/`}>realtime</a> problem.
+
+<Quiz id="boss-r6" title="Predict first · how does the dot move?" questions={[
+  {
+    kind: 'tradeoff',
+    q: 'A customer map needs a fresh rider position every 4 seconds, one way, server to client. Which transport and delivery model fits best?',
+    options: [
+      'The client polls GET /rider/location every second; it is simple and the server stays stateless',
+      'A persistent connection (WebSocket or SSE) to a gateway; the gateway subscribes to the order channel and pushes each new position',
+      'The rider app writes to MySQL and the customer app runs SELECT on that row every few seconds',
+    ],
+    answer: 1,
+    why: 'Polling at 1 request per second per viewer is 200K requests a second of mostly "no change" answers. A held connection with push sends one small message per update.',
+    explain: [
+      'Polling wastes load: 200K viewers at 1 per second is 200K reads a second, mostly repeats, and updates still arrive up to a second late. A long poll or push is cheaper.',
+      'Correct. SSE suffices since traffic is one-way; WebSocket is the usual choice if the same channel carries chat. Use a pub/sub topic per order so the right gateway receives it.',
+      'Putting 125K writes a second into a relational row per ping, then polling it, doubles the load on the most precious database and still has latency.',
+    ],
+  },
+]} />
+
+**The path of one ping.**
+
+<Figure caption="Rider pings go through a stateless ingest, fan out to three consumers. The customer's map is fed by a pub/sub channel per order that the customer's gateway is subscribed to.">
+  <Mermaid code={`flowchart LR
+    R["Rider app\nping every 4 s"] --> I["Ingest API\nstateless"]
+    I --> K["Kafka\nrider-locations\npartitioned by city+rider"]
+    K --> L["Latest position\nRedis cell sets"]
+    K --> P["Pub/sub per order\norder:id"]
+    K --> H["History\ntime-series store"]
+    P --> G["Realtime gateways\nWebSocket / SSE"]
+    G --> C["Customer map"]`} />
+</Figure>
+
+1. **Ingest** is stateless and cheap: authenticate, validate, drop bad timestamps, write to Kafka. 125K a second is about 12.5 MB a second, well within one modest Kafka cluster.
+2. **Latest position** consumer updates Redis (the cell sets of Round 5). Only the latest value is kept, so the write rate is bounded by riders, not history.
+3. **Order channel:** the consumer looks up which order(s) this rider carries (a small in-memory map) and publishes the position to `order:{id}`. Gateways subscribe only for orders their connected customers are watching.
+4. **Gateway:** each node holds, say, 25K to 50K open connections. 200K watchers means **about 8 nodes; run 20** for headroom and rolling deploys. Outbound is about 100K messages a second, around 10 MB a second of payload.
+5. **History** goes to a time-series store for ETA models and disputes (Round 8). It is not on the customer path.
+
+**Partitioning (the <a href={`${BASE}sd/lessons/pattern-partitioning/`}>partitioning lesson</a>).** Everything here partitions naturally by **city**. A Bengaluru rider never matters to a Delhi customer. Partition Kafka topics, Redis clusters and gateways by city (a "cell"), so one city's IPL spike cannot starve another, and a failure is contained to one cell. Inside a city, key by rider id so one rider's pings stay in order.
+
+**Reducing load without anyone noticing.** Skip a ping that moved less than 10 metres. Send the customer fewer updates when the rider is far away (every 10 s). Let the client animate between points (dead reckoning) so a 4-second update looks smooth.
+
+<Reveal q="A gateway node dies with 40K connected customers. What happens?">
+
+The apps reconnect with jittered backoff to the load balancer, which sends them to other nodes (<a href={`${BASE}sd/lessons/load-balancing/`}>load balancing lesson</a>). The new gateway subscribes the order channels and immediately sends the latest known position from Redis, so the dot does not start blank. Jitter matters: without it 40K clients reconnect in the same second and knock over the next node, a thundering herd. Positions are soft state, so nothing is lost.
+
+</Reveal>
+
+<RevisionCards id="boss-r6-cards" cards={[
+  { front: 'Pings and watchers tonight?', back: '125K pings/s inbound; about 200K customer sockets; about 100K pushes/s outbound.' },
+  { front: 'Polling or push for the map?', back: 'Push (WebSocket or SSE) from a gateway subscribed to a per-order channel. Polling would be about 200K mostly-empty requests a second.' },
+  { front: 'What is stored where?', back: 'Latest position in Redis, stream in Kafka, history in a time-series store. Never one row per ping in MySQL.' },
+  { front: 'How do you partition?', back: 'By city (cell) for everything, and by rider id inside Kafka for ordering. One city failing or spiking is contained.' },
+  { front: 'Why reconnect with jitter?', back: 'To stop a dead gateway\'s clients from all reconnecting in the same second and overloading the next node.' },
+]} />
+
+<ChapterDone id="tracking" />
+
+<h2 id="notify">Round 7 · 10 million "your order is on the way"</h2>
+
+**Meera:** "Two things at 9:15. Marketing fires a 'free delivery during the match break' push to 10 million users. At the same moment, 450 orders a second each need about six status messages. If both go through one queue, what happens to a customer's 'rider has arrived'?"
+
+This is <a href={`${BASE}sd/lessons/pattern-fanout/`}>fan-out</a> plus <a href={`${BASE}sd/lessons/rate-limiter/`}>rate limiting</a>.
+
+<Quiz id="boss-r7" title="Predict first · one queue for all messages?" questions={[
+  {
+    kind: 'failure',
+    q: 'Marketing enqueues 10M promo pushes onto the same queue as order-status pushes. What does a customer waiting for "rider arrived" experience?',
+    options: [
+      'No impact: queues are fast enough that 10M extra messages do not matter',
+      'A long delay: the status message waits behind millions of promos, so you need separate priority queues and separate worker capacity',
+      'A duplicate message, because queues deliver every message twice',
+    ],
+    answer: 1,
+    why: 'A single FIFO queue gives promos and critical alerts the same line. Isolate by class: transactional gets its own queue, workers and rate budget, and promos are throttled and shed first.',
+    explain: [
+      'At about 16,700 promos a second for 10 minutes the backlog is large; a status push added behind it can wait minutes. Speed of the queue is not the point; sharing is.',
+      'Correct. Separate queues with separate consumers, and a promo budget that can never starve transactional traffic.',
+      'At-least-once delivery can duplicate, but it is not guaranteed on every message; the issue here is waiting in line, not duplicates.',
+    ],
+  },
+]} />
+
+**The numbers.** Order statuses: 450 x 6 = **2,700 pushes a second**, steady. A blast of 10M in 10 minutes = 10,000,000 / 600 = **about 16,700 a second**. Both are well within what a push provider (FCM for Android, APNs for iOS) accepts, but only if you shape the traffic.
+
+**The design.**
+
+1. **Separate classes.** Queue A: transactional (order and delivery status). Queue B: promotional. Each has its own worker pool and its own provider connection budget. If you must share workers, always drain A first.
+2. **Fan-out for the blast.** The campaign is one event; a splitter turns it into batches of about 1,000 user ids (like the batching in the fan-out lesson) so many workers share the work and one stuck batch does not block the rest. Each worker looks up device tokens, sends in provider batches, and records results.
+3. **Rate limit to protect the provider and the user.** Use a token bucket (the <a href={`${BASE}sd/lessons/rate-limiter/`}>rate limiter lesson</a>): a global bucket per provider (match the provider's quota), plus a per-user bucket (for example at most 3 promos a day and at most 1 an hour). A blast is *spread*, not dumped: send at 16,700 a second, not 1M in a second.
+4. **Idempotent sends.** The send key is `(campaign_id, user_id)`. If a worker crashes and the batch replays, the unique key stops a second push. Same idea as Round 4.
+5. **Channel fallback and shedding.** In-app message is free; SMS is expensive. Use push first, fall back to SMS only for critical items (OTP, delivery code). Under pressure, **pause promos first**; never pause transactional.
+6. **Use the open connection.** If the customer already has the live-tracking socket from Round 6, push the status over it, and skip the push notification (and its cost) when the app is in the foreground.
+
+<Reveal q="Why a per-user limit if marketing already decided to send to everyone?">
+
+Because campaigns overlap. Three teams each send "one" message and a user gets nine in an hour, then turns notifications off, which loses the *transactional* channel too. A per-user budget is a product safety net that protects the most important message type: "your rider has arrived".
+
+</Reveal>
+
+<RevisionCards id="boss-r7-cards" cards={[
+  { front: 'Why separate promo and transactional queues?', back: 'A shared FIFO makes a critical status wait behind millions of promos. Isolate queues, workers and budgets; shed promos first.' },
+  { front: 'How fast is a 10M blast over 10 minutes?', back: '10M / 600 s is about 16,700 sends per second. Spread it with a rate limit, do not dump it.' },
+  { front: 'Which two token buckets?', back: 'A global bucket per push provider to respect quotas, and a per-user bucket to cap promos per hour and day.' },
+  { front: 'How do you avoid double sends on replay?', back: 'A unique key (campaign_id, user_id) per send, so a replayed batch skips already-sent users.' },
+  { front: 'When do you skip the push?', back: 'If the customer has a live socket open, deliver the status there for free.' },
+]} />
+
+<ChapterDone id="notify" />
+
+<h2 id="surge">Round 8 · Surge pricing and ETA dashboards</h2>
+
+**Meera:** "9:30. Orders in Indiranagar are triple the riders available. Delivery fees should rise there and only there, within a minute, and calm down when it passes. Ops also wants a live dashboard: orders per minute per zone, rider supply, p95 delivery time. How?"
+
+This is a <a href={`${BASE}sd/lessons/pattern-timeseries/`}>time-series</a> problem: aggregate a stream of events in **time windows**, per area.
+
+<Quiz id="boss-r8" title="Predict first · how fresh and how smooth?" questions={[
+  {
+    kind: 'tradeoff',
+    q: 'You compute the surge multiplier per H3 zone. Which approach is right?',
+    options: [
+      'Every minute, run SELECT COUNT(*) on the orders table grouped by zone and update prices from the result',
+      'Stream order and rider events into windowed counters per zone (for example a 1-minute tumbling window, smoothed over a few windows), write the multiplier to a cache with a short TTL',
+      'Let each customer\'s app compute surge from raw order data it downloads',
+    ],
+    answer: 1,
+    why: 'Counting inside the transactional database every minute steals capacity from order placement, and a raw count flips prices violently. Stream aggregation is cheap, separate, and can be smoothed.',
+    explain: [
+      'A group-by scan on the hottest table, per zone, per minute, at peak, competes with orders for IO. Also it only sees demand, not supply.',
+      'Correct. Windowed counters of demand and supply per zone, a smoothed ratio, hysteresis, a cap, and a cached result that expires on its own.',
+      'The client cannot see other customers and rider supply, and trusting the client to compute price is a security hole.',
+    ],
+  },
+]} />
+
+**Pipeline.** Order-created events and rider-idle counts already flow through Kafka (Round 6). A stream processor (Flink, Kafka Streams, or a small consumer for a modest setup) does:
+
+- **Demand** per zone: orders created in a 1-minute tumbling window, plus a sliding five-minute total.
+- **Supply** per zone: idle riders from the Redis cell sets (a gauge, sampled each window).
+- **Ratio** `demand / supply`, smoothed with an exponential moving average so one odd minute does not move prices.
+- **Multiplier** from a small table (ratio under 1.0: 1.0x; 1.5: 1.2x; 2.0: 1.5x; 3.0 or more: 2.0x cap). A cap is a trust and regulation decision, not just maths.
+- **Hysteresis:** go up quickly, come down slowly (needs two calm windows), so the price does not flap every minute.
+- Write `surge:{zone}` to Redis with a TTL of 2 minutes. If the pipeline dies, prices expire back to 1.0x, which is a safe default.
+
+**Quote the price at checkout and keep it.** The multiplier the customer saw is stored on the order. Recomputing it at payment time would charge a different amount than shown, a trust bug.
+
+**ETA and dashboards.** For rider-time and delivery-time dashboards, write events to a time-series store (ClickHouse, Druid, or Prometheus-style for infrastructure metrics). Store raw events for a short time (say 7 days), and **roll up** to per-minute then per-hour aggregates for months. Percentiles (p95) need histograms or sketches, because you cannot average percentiles. For the ETA shown to a customer, a model uses the last hour's average prep time per restaurant and ride time per zone, both computed by the same windowing machinery.
+
+<Reveal q="Why not store every ping forever for analysis?">
+
+125K pings a second at 100 B is 12.5 MB a second: about **1.08 TB a day**, around 394 TB a year raw. Almost nobody needs 4-second granularity from last March. Keep raw for a week (about 7.5 TB), roll up to 1-minute positions or trip summaries for a year, and keep only trip-level facts after that. Retention tiers are the standard answer.
+
+</Reveal>
+
+<RevisionCards id="boss-r8-cards" cards={[
+  { front: 'How is the surge multiplier produced?', back: 'Windowed demand and supply per zone from streams, smoothed ratio, table lookup, cap, written to a short-TTL cache.' },
+  { front: 'Why hysteresis?', back: 'Rise fast and fall slowly so the price does not flap each minute.' },
+  { front: 'Why not query the orders table for surge?', back: 'It competes with order placement at peak and sees demand only. A stream keeps the work off the transactional database.' },
+  { front: 'Why store the multiplier on the order?', back: 'The customer pays the price they saw; recomputing at payment would charge a different amount.' },
+  { front: 'How do you store 12.5 MB/s of pings?', back: 'Raw for about a week, roll up to minutes then hours, keep trip facts long term. Percentiles need histograms, not averages.' },
+]} />
+
+<ChapterDone id="surge" />
+
+<Part n="Part Four" title="When it breaks">
+
+A region goes dark, then everything on one board.
+
+</Part>
+
+<h2 id="region">Round 9 · Mumbai is down</h2>
+
+**Meera:** "8:15 the following hour of the same night, and it gets worse. Your cloud region hosting Bengaluru and Mumbai cells has a networking failure. Half your capacity is gone. You have 10 minutes of runway before ratings tank. What is the order of operations? And what do you turn off first?"
+
+This is <a href={`${BASE}sd/lessons/pattern-partitioning/`}>partitioning</a> and replication under pressure, plus **graceful degradation**: deciding in advance what to sacrifice.
+
+<Quiz id="boss-r9" title="Predict first · what do you shed first?" questions={[
+  {
+    kind: 'failure',
+    q: 'Capacity is cut roughly in half. Which order of shedding is right, from first to shed to last?',
+    options: [
+      'Order placement first, since it is the heaviest write; then tracking; then promos',
+      'Promos and recommendations first, then tracking granularity (4 s to 15 s), then search freshness and suggestions; protect order placement, payment and rider assignment last',
+      'Randomly drop 50% of all requests at the load balancer so every feature degrades equally',
+    ],
+    answer: 1,
+    why: 'Rank features by what loses money or trust if absent. Orders in flight and new orders matter most; nice-to-haves go first. Decide this list before the incident, not during.',
+    explain: [
+      'Shedding order placement stops revenue and strands customers with half-finished orders. It is the last thing to protect, not the first.',
+      'Correct. Each tier is a switch (feature flag) with an owner. Promos cost the most capacity per unit of value; tracking can be coarser without anyone cancelling.',
+      'Random shedding hurts payments and rider assignment as much as promos, and creates inconsistent state across the saga.',
+    ],
+  },
+]} />
+
+**Why cells help.** Each city (or a few cities) runs as an independent **cell**: its own Kafka, Redis, gateways and a MySQL primary with replicas. A cell failure affects only that cell's cities. There is a thin global layer (identity, restaurant catalogue, routing) that is replicated and read-mostly.
+
+**The playbook for the first ten minutes.**
+
+1. **Stop the bleeding.** Turn on load shedding for tier 3 features: promo blasts, recommendations, ratings, history screens.
+2. **Fail over the data.** The cell's MySQL has an asynchronous replica in another zone and a disaster recovery copy in another region. Promote the replica. **Say the cost:** asynchronous replication means a few seconds of acknowledged orders may be missing. That is the recovery point (RPO). Orders created in that window are recovered from the payment gateway's records and from client retries, using the idempotency key of Round 3, which now earns its keep: the retry creates the order exactly once.
+3. **Re-route traffic.** DNS or the global load balancer moves the cell's cities to the standby region; clients reconnect with jitter (Round 6).
+4. **Degrade the live parts.** Pings are soft state: the new region starts empty and rebuilds from the next 4-second pings, so riders are findable within seconds. Tracking drops to 15-second updates. Surge expires to 1.0x by its TTL, a safe default.
+5. **Resume the saga.** In-flight orders have durable states and timers in MySQL, so a **recovery sweep** finds orders stuck in AWAITING or FINDING states and re-arms their timers. Idempotent consumers make the replay harmless.
+6. **Tell people.** Honest copy in the app ("delivery times are longer") beats silent failure.
+
+| Tier | Features | Action under pressure |
+|---|---|---|
+| 0 (protect) | Order create, payment, restaurant accept, rider assign, safety | Never shed; scale first |
+| 1 | Live tracking, notifications for orders | Degrade (coarser pings), keep |
+| 2 | Search suggestions, restaurant ratings, ETAs precision | Serve stale or simpler |
+| 3 | Promos, recommendations, history, analytics | Switch off first |
+
+<Reveal q="Why not make the database synchronous across regions so no order is ever lost?">
+
+Cross-region round trips add tens of milliseconds to every order write and any inter-region partition would then stop all order placement, trading availability for zero data loss. For this product, losing a few seconds of orders that clients and payment records can reconstruct is cheaper than blocking all orders. For the **payment ledger**, a different answer: keep it synchronous within a region across zones, and reconcile with the gateway across regions. Say you choose per data type.
+
+</Reveal>
+
+<RevisionCards id="boss-r9-cards" cards={[
+  { front: 'What is a cell?', back: 'An independent copy of the stack for a set of cities. A failure or spike affects only that cell.' },
+  { front: 'What is the shedding order?', back: 'Promos and recommendations, then tracking granularity, then search extras. Protect order, payment, accept and rider assignment last.' },
+  { front: 'Cost of async replica promotion?', back: 'A few seconds of acknowledged writes may be lost (RPO). Recover from payment gateway records and idempotent client retries.' },
+  { front: 'Which state is rebuilt, and which is recovered?', back: 'Rider positions and surge are soft state and rebuild from fresh pings. Orders are durable and resumed by a sweep that re-arms timers.' },
+  { front: 'Why not synchronous cross-region writes?', back: 'Added latency on every order and a partition would stop all ordering. Choose per data type; the ledger is stricter.' },
+]} />
+
+<ChapterDone id="region" />
+
+<h2 id="whiteboard">Round 10 · The full whiteboard</h2>
+
+**Meera:** "Good. Now put it all on one board, then tell me which earlier idea each box is."
+
+This is the payoff. Read the picture from left to right: customers enter, orders flow through the saga, riders feed the live path, and everything is partitioned by city.
+
+<Figure caption="The whole system. Solid lines are synchronous requests; the queue in the middle carries the order saga events; the live path on the bottom is soft state.">
+  <Mermaid code={`flowchart TB
+    subgraph Edge
+      CA["Customer app"] --> GW["API gateway\nauth + rate limit"]
+      RA["Rider app"] --> ING["Ingest API"]
+      RS["Restaurant tablet"] --> GW
+    end
+    GW --> DISC["Discovery service\ngeohash/H3 cells"]
+    DISC --> CACHE["Per-cell cache\nshort TTL"]
+    DISC --> ES["Search index\nmenu + geo filter"]
+    GW --> ORD["Order service\nidempotency key + conditional UPDATE"]
+    ORD --> DB[("MySQL cell\norders + outbox + stock")]
+    DB --> RELAY["Outbox relay"]
+    RELAY --> MQ["RabbitMQ / Kafka\nsaga events + DLQ"]
+    MQ --> PAY["Payment service\nauthorise / capture / reconcile"]
+    MQ --> MATCH["Matching service\nlease + conditional claim"]
+    MQ --> TIMER["Timers\ndelayed jobs"]
+    MQ --> NOTI["Notification service\nqueues + token buckets"]
+    ING --> KF["Kafka rider-locations\nby city"]
+    KF --> LATEST["Redis cells\nlatest rider position"]
+    LATEST --> MATCH
+    KF --> PUB["Pub/sub per order"]
+    PUB --> RT["Realtime gateways\nWebSocket / SSE"]
+    RT --> CA
+    KF --> TS["Stream processing\nwindowed surge + ETA"]
+    TS --> SURGE["Surge cache\nTTL 2 min"]
+    TS --> TSDB[("Time-series store\nrollups")]
+    NOTI --> CA`} />
+</Figure>
+
+**The payoff table. Every module appears.**
+
+| Pattern or lesson | Where it appeared tonight | The one-line mechanism |
+|---|---|---|
+| <a href={`${BASE}sd/lessons/estimation/`}>Estimation</a> and <a href={`${BASE}sd/lessons/delivery-framework/`}>delivery framework</a> | Round 1 | 450 orders/s vs 125K pings/s; state the consistency split |
+| <a href={`${BASE}sd/lessons/caching/`}>Caching</a> | Rounds 2, 8, 9 | Per-cell TTL cache, surge cache with TTL, stampede control |
+| <a href={`${BASE}sd/lessons/search/`}>Search</a> | Round 2 | Inverted index with geo filter, derived from the database |
+| <a href={`${BASE}sd/lessons/pattern-geospatial/`}>Geospatial</a> | Rounds 2, 5 | Cell ids plus neighbour ring; riders in cell sets |
+| <a href={`${BASE}sd/lessons/pattern-contention/`}>Contention</a> | Rounds 3, 4, 5 | Conditional UPDATE, idempotency key, leases |
+| <a href={`${BASE}sd/lessons/queues-streams/`}>Queues and streams</a> | Rounds 4, 6, 7 | Outbox, at-least-once, DLQ, Kafka for pings |
+| <a href={`${BASE}sd/lessons/pattern-async-jobs/`}>Async jobs</a> | Round 4 | Durable delayed timers, compensating saga steps |
+| <a href={`${BASE}sd/lessons/pattern-realtime/`}>Realtime</a> | Round 6 | WebSocket or SSE gateways, pub/sub per order |
+| <a href={`${BASE}sd/lessons/load-balancing/`}>Load balancing</a> | Rounds 6, 9 | Spread sockets, reconnect with jitter |
+| <a href={`${BASE}sd/lessons/pattern-partitioning/`}>Partitioning</a> | Rounds 6, 9 | Cells by city, key by rider id |
+| <a href={`${BASE}sd/lessons/pattern-fanout/`}>Fan-out</a> | Round 7 | Campaign split into batches, many workers |
+| <a href={`${BASE}sd/lessons/rate-limiter/`}>Rate limiter</a> | Rounds 7, edge | Token buckets: provider quota and per-user cap |
+| <a href={`${BASE}sd/lessons/pattern-timeseries/`}>Time-series</a> | Round 8 | Windowed aggregation, rollups, retention tiers |
+| <a href={`${BASE}sd/lessons/pattern-sync-collab/`}>Sync and collaboration</a> | Rounds 5, 6 | One shared order state in several apps; versioned updates and reconnect catch-up |
+
+**What to say when you finish drawing.** "The order path is small and strict: MySQL, conditional updates, an outbox and a saga. The location path is large and loose: Kafka, Redis and sockets, all soft state. Everything is partitioned by city so a spike or failure stays in one cell. I traded freshness in search and tracking for correctness in money and assignment, and I can name which is which."
+
+<Quiz id="boss-r10" title="Final boss check · which statement is wrong?" questions={[
+  {
+    kind: 'scenario',
+    q: 'Meera reads four claims about your design aloud. Which one would you correct?',
+    options: [
+      '"Rider live positions are stored in MySQL so assignments stay consistent."',
+      '"Search results can be a minute stale, but order placement re-checks stock and open status."',
+      '"Notifications for order status and promos use separate queues and rate budgets."',
+    ],
+    answer: 0,
+    why: 'Live positions are high-volume, short-lived soft state and belong in memory with a stream. MySQL holds the orders and assignments, where consistency matters.',
+    explain: [
+      'This is the wrong claim. 125K writes a second of throwaway positions would swamp MySQL; the assignment itself is consistent through conditional updates, not through storing positions in the same place.',
+      'This is correct and is the consistency split from Round 1.',
+      'This is correct and is the isolation fix from Round 7.',
+    ],
+  },
+]} />
+
+<ChapterDone id="whiteboard" />
+
+<h2 id="interview-script">Say it in the room</h2>
+
+Now say the whole night in a real interview. Use the three depths below. Answer aloud first, then open the model answer.
+
+<AnswerModes id="boss-food-delivery" q="Design a food delivery platform like Swiggy or Zomato.">
+
+<Fragment slot="short">
+
+I treat it as one order lifecycle with several smaller patterns. Discovery uses geohash or H3 cells plus a search index and a per-cell cache. Placing an order uses one conditional UPDATE for stock and an idempotency key so retries are harmless. After payment, a saga with an outbox, durable timers and compensation moves the order through restaurant accept and rider assignment. Riders live in Redis cell sets, and assignment is a leased, conditional claim. Live tracking is pub/sub plus WebSocket gateways, and everything is partitioned by city so a spike or failure stays in one cell.
+
+</Fragment>
+
+<Fragment slot="medium">
+
+First, numbers. About 450 orders a second at peak, but 125K rider pings a second, so orders are a small strict path and location is a large loose path. Orders live in MySQL per city cell. Stock is reserved with `UPDATE ... WHERE stock >= qty`; the create call carries a client idempotency key under a unique constraint so a double tap returns the same order. Payment is authorise, then capture on restaurant accept, with an UNKNOWN state reconciled with the gateway.
+
+The order saga is driven by an outbox table and a relay publishing at least once, idempotent consumers, delayed timers for the silent restaurant and silent rider cases, compensation (void, release stock, notify) and a dead-letter queue. Matching finds nearby idle riders in Redis cell sets, ranks by ETA, offers to one rider at a time, and claims with a lease on the rider and a conditional update on the order.
+
+Tracking: pings into Kafka, latest position into Redis, a channel per order feeding WebSocket gateways. Notifications use separate queues for transactional and promo, token buckets per provider and per user. Surge is a windowed stream aggregation with hysteresis and a TTL cache. For a region failure I shed promos first, protect order, payment and assignment, promote a replica and accept a few seconds of RPO covered by idempotent retries.
+
+</Fragment>
+
+<Fragment slot="deep">
+
+**Requirements and scale.** Core: discover, order and pay, restaurant accept, rider assign, track, notify. Non-functional: no charge for an unfulfillable order, one rider per order, search and tracking a few seconds stale, order placement 99.95%. Assumptions: 1M orders a day, 40% in a three-hour window, 12x tonight is about 450 orders per second (provision 900); about 950K orders in flight; 500K riders pinging every 4 s is 125K writes per second.
+
+**Discovery.** Restaurant rows carry an indexed cell id. Query the centre cell plus neighbour ring, filter exactly, rank. Menu search uses an inverted index with the same geo filter, built from change events. Cache responses per cell and filter with a 30 to 60 second TTL, coalescing rebuilds and jittering TTLs.
+
+**Ordering.** Reservation transaction in fixed item order, expiry on holds. Unique key on (customer_id, idem_key) with a request hash. Payment states CREATED, PENDING, PAID, FAILED, UNKNOWN; the gateway call reuses an idempotency key; a reconciler resolves UNKNOWN.
+
+**Saga.** Status transitions are conditional updates (WHERE status = current). Outbox plus relay gives at-least-once publication; consumers dedupe by event id. Timers are durable (RabbitMQ delay queue or a polled table using SKIP LOCKED) and must be safe late and twice. Poison messages go to a DLQ with an alert. Accept-versus-timeout races resolve through the conditional update.
+
+**Matching.** Riders' positions in Redis, by H3 cell, with last-seen filtering. Offer to the best rider for 15 seconds, then the next. Claim rider (lease) then order (conditional), undo the first on failure. Lease expiry returns the order to matching; actions are fenced by rider id in the WHERE.
+
+**Realtime and fan-out.** Stateless ingest to Kafka keyed by rider within city; consumers update Redis, publish per-order channels, write history. About 8 gateway nodes for 200K sockets, run 20. Notification classes isolated; campaign split into 1,000-user batches; token buckets for provider and user; idempotent send key; skip push when a socket is open.
+
+**Surge and ETA.** Tumbling one-minute windows per zone, smoothed ratio, multiplier table with cap, hysteresis, TTL cache; price stored on the order. Raw pings kept a week, rolled up after; percentiles via histograms.
+
+**Failure.** Cell per city group, replica promotion with stated RPO, tiered shedding, recovery sweep that re-arms timers, honest user messaging.
+
+</Fragment>
+
+</AnswerModes>
+
+<MockInterview
+  id="boss-food-delivery-mock"
+  minutes={45}
+  title="Mock: Meera's five hard follow-ups"
+  phases={[
+    {
+      name: 'Follow-up 1 · Double charge after failover',
+      minutes: 8,
+      prompt: 'Meera: "You promoted an async replica and lost 4 seconds of writes. A customer was charged by the gateway but your promoted database has no order. What does your system do, and how does the customer find out?"',
+      hints: ['What identifies the same intent across the retry?', 'Which system is the source of truth for the charge?', 'What job runs after any failover?'],
+      reveal: 'The gateway has the charge, tied to the idempotency key we sent. A post-failover reconciliation job lists recent gateway payments with no matching order. For each, either the client retry arrives with the same key and creates the order exactly once (the payment is then linked), or the job creates the order from stored cart data, or voids/refunds if the restaurant cannot take it. The customer sees a clear message and a refund timeline. This is why every payment carries the order idempotency key.',
+    },
+    {
+      name: 'Follow-up 2 · Hot restaurant',
+      minutes: 8,
+      prompt: 'Meera: "One celebrity restaurant gets 5,000 add-to-cart per second on a single menu item row. Your conditional UPDATE is now a hot row. What do you do?"',
+      hints: ['Does every cart add need to touch stock?', 'Could stock be split into buckets?', 'What does the queue-based option cost?'],
+      reveal: 'Reduce touches: add-to-cart does not reserve; only checkout does, which cuts traffic a lot. For the remaining hot row, either split stock into N sub-counters (for example 10 buckets, decrement a random bucket, move to the next when empty), or serialise reservation for that item through a single-writer queue partitioned by item id and answer asynchronously. Trade-off: buckets can show sold out slightly early; the queue adds latency. Pick buckets first, and keep the sold-out page served from cache.',
+    },
+    {
+      name: 'Follow-up 3 · Rider app lies',
+      minutes: 8,
+      prompt: 'Meera: "A rider marks DELIVERED from two kilometres away to finish early and get paid. How does the design notice and cope?"',
+      hints: ['What data do you already have for every ping?', 'Which step is trusted blindly today?', 'What is the cost of a false positive?'],
+      reveal: 'Validate the state change server-side against the stream we already have: latest position from Redis versus the customer address. If distance is over a threshold (say 200 m), reject or flag instead of completing, and ask for the customer OTP or delivery code. Send flagged cases to a review queue and a fraud score per rider from the time-series store. Keep false positives cheap: allow override with the customer code. The principle: never trust a client claim you can verify from data you already hold.',
+    },
+    {
+      name: 'Follow-up 4 · Ten times the cities',
+      minutes: 8,
+      prompt: 'Meera: "Next year you are in 600 cities, not 40. What breaks first in your design and what changes?"',
+      hints: ['Which components are global and which are per city?', 'What does a small city waste?', 'What is hard about moving a city between cells?'],
+      reveal: 'Per-city cells are wasteful for small cities, so group small cities into shared cells and keep big metros alone; the cell map is a routing table you can change. The global catalogue and identity layers become read-heavy bottlenecks: add replicas and edge caching. Operational load grows (deploys, dashboards per cell), so automate cell creation. Moving a city needs a migration playbook: dual-write, backfill, switch routing. Reconcile per-cell analytics into a central warehouse by stream.',
+    },
+    {
+      name: 'Follow-up 5 · Prove it is correct',
+      minutes: 8,
+      prompt: 'Meera: "How would you test that no order ever gets two riders and no stock goes negative, before the next IPL night?"',
+      hints: ['Which invariants can a database constraint enforce?', 'What does a load test need to include besides volume?', 'What should you watch in production?'],
+      reveal: 'Encode invariants: CHECK or application guard on stock never below zero (and the conditional UPDATE), a unique rule for one active rider per order. Write a concurrency test that fires hundreds of parallel accepts at one order and asserts exactly one winner. Run a chaos load test with duplicate deliveries, timer firings out of order, killed workers mid-saga, and a replica promotion. Production: a reconciliation query that alerts on any order with two riders or stock below zero, DLQ depth, timer lateness, and the share of UNKNOWN payments.',
+    },
+  ]}
+  checklist={[
+    'I stated the order rate and the ping rate before drawing anything',
+    'I named the consistency split: strict for money and assignment, loose for search and tracking',
+    'I used a conditional UPDATE and an idempotency key by name, not just "a lock"',
+    'I used an outbox, idempotent consumers, a DLQ and durable timers in the saga',
+    'I kept rider positions out of MySQL',
+    'I partitioned by city and said what fails together',
+    'I gave a shedding order for the region failure',
+  ]}
+/>
+
+<ChapterDone id="interview-script" />
+
+<h2 id="cheat-sheet">Cheat sheet</h2>
+
+| Question | One-line answer |
+|---|---|
+| How big is it? | About 450 orders/s peak, 125K pings/s; orders strict, location loose |
+| Find restaurants | Cell id plus neighbour ring, search index, per-cell cache |
+| Last item | Conditional UPDATE and row count |
+| Double tap | Client idempotency key with a unique constraint and stored response |
+| Money | Authorise then capture; UNKNOWN state; reconcile with the same key |
+| Cross-service flow | Saga: outbox, idempotent consumers, durable timers, compensation, DLQ |
+| One rider per order | Lease on rider plus conditional claim on order |
+| Live map | Kafka, Redis latest, per-order pub/sub, WebSocket gateways, jittered reconnect |
+| Mass notifications | Separate queues, batches, token buckets, idempotent send keys |
+| Surge | Windowed demand over supply, smoothed, hysteresis, TTL cache, price stored on order |
+| Region failure | Cells, shed tier 3 first, promote replica with stated RPO, recovery sweep |
+
+<RevisionCards id="boss-food-delivery-final" title="Boss fight revision" cards={[
+  { front: 'Name the ten rounds in order.', back: 'Scale, discovery, last item and double tap, saga, rider matching, live tracking, notifications, surge, region failure, whole whiteboard.' },
+  { front: 'Which patterns use a conditional UPDATE?', back: 'Stock reservation, order status transitions, rider-to-order claim, accept versus timeout. One tool, four places.' },
+  { front: 'Which state is soft and which is durable?', back: 'Soft: rider positions, surge, search cache. Durable: orders, outbox, stock, payments, timers.' },
+  { front: 'What makes at-least-once safe?', back: 'Idempotency: unique keys, conditional status changes, event-id dedupe.' },
+  { front: 'What was the biggest number and what did it decide?', back: '125K pings/s dwarfs 450 orders/s, so location stays out of MySQL and is partitioned by city.' },
+  { front: 'What do you shed first in an outage?', back: 'Promos and recommendations; protect order, payment, accept and assignment last.' },
+]} />
+
+<ChapterDone id="cheat-sheet" />

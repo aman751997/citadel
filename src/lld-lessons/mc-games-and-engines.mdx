@@ -1,0 +1,1429 @@
+---
+title: 'Machine-Coding Set: Games and Engines'
+description: 'Four worked machine-coding rounds you can reproduce by hand in 90 minutes: Tic-tac-toe (O(1) win check), Snake & Ladder (dice strategy, seedable tests), Chess move validation (per-piece movement, check test) and a Task scheduler (condition-wait worker, idempotent cancel, injectable clock). Each has requirements, a find-the-classes step, a diagram, tested Java, a demo, the trap, the minute-60 follow-up and a timing plan.'
+module: 5
+order: 1
+minutes: 120
+---
+import PatternHub from '../components/PatternHub.astro';
+import Part from '../components/Part.astro';
+import Figure from '../components/Figure.astro';
+import Mermaid from '../components/Mermaid.astro';
+import Reveal from '../components/Reveal.astro';
+import HintLadder from '../components/HintLadder.astro';
+import Quiz from '../components/Quiz.astro';
+import RevisionCards from '../components/RevisionCards.astro';
+import ChapterDone from '../components/ChapterDone.astro';
+import LessonProgress from '../components/LessonProgress.astro';
+import MockInterview from '../components/MockInterview.astro';
+import { BASE } from '../paths';
+
+<PatternHub
+  pattern="lld-mc-games-and-engines"
+  start="mc-intro"
+  logline="Four machine-coding favourites that interviewers keep asking, each worked end to end: the 30-minute problem you must not over-engineer, the dice game that must be testable, the rules engine where every piece owns its own moves, and the scheduler where a thread must sleep correctly."
+  cast={[]}
+  parts={[
+    { name: 'Part One · Small and sharp', description: 'Two problems that fit in 45 minutes if you resist the urge to build a framework.', links: [['mc-intro', 'How to use this page'], ['ttt', '1 · Tic-tac-toe'], ['snl', '2 · Snake & Ladder']] },
+    { name: 'Part Two · Rules and time', description: 'A rules engine with geometry and blocking, then an engine that waits for the clock.', links: [['chess', '3 · Chess move validation'], ['scheduler', '4 · Task scheduler']] },
+    { name: 'Part Three · Put it together', description: 'The four side by side, and the order to drill them in.', links: [['mc-comparison', 'All four side by side'], ['mc-drill', 'Drill order']] },
+  ]}
+  extensions={[['ttt-follow-up', 'Undo'], ['snl-follow-up', 'A six rolls again'], ['chess-follow-up', 'A new piece'], ['sched-follow-up', 'Fixed delay']]}
+  extras={[['mc-comparison', 'Side by side'], ['mc-drill', 'Drill order']]}
+  routes={[
+    { href: '#ttt', title: 'Start with Tic-tac-toe', text: 'The shortest problem. Learn what "do not over-engineer" looks like in code' },
+    { href: '#chess', title: 'Jump to Chess', text: 'The one most people fear. It is four small ideas' },
+    { href: '#mc-drill', title: 'Drill order', text: 'What to type from memory, with time boxes' },
+  ]}
+  note="Every Java block on this page compiles and is tested, including real threads for the scheduler. The code is sized to what you can type in about an hour. Lines marked +follow-up are what you add at minute 60; type them last."
+/>
+
+<LessonProgress />
+
+<h2 id="mc-intro">Introduction · Why these four</h2>
+
+You have a 90-minute round, an editor, and an interviewer who says "design and code a Chess move validator". If you have only ever vibe-coded, the fear is real: where do I even start typing? This page is the answer for four problems that come up again and again.
+
+Each problem teaches one different skill:
+
+| Problem | The skill it trains | The mistake it punishes |
+|---|---|---|
+| Tic-tac-toe | Stop at the simplest design that meets the requirements | Building a framework for a 30-minute problem |
+| Snake & Ladder | Make randomness testable | A game you can only test by watching it |
+| Chess moves | Give each piece its own rule, give the board the shared rule | One giant `if (piece == KNIGHT)` ladder |
+| Task scheduler | Wait for time without burning a CPU, and cancel safely | Busy-wait loops and a lost wake-up |
+
+The format is the same every time, and you should practise in this order:
+
+1. **The hook.** What the interviewer says.
+2. **Requirements and two questions to ask.** Say the cut out loud.
+3. **Find the classes yourself.** Open the hints one at a time.
+4. **Diagram, then code.** The code is short enough to retype.
+5. **Demo.** A `main`-style run so the interviewer sees it work.
+6. **The trap.** The one thing that loses the round.
+7. **The follow-up at minute 60**, and how the design absorbs it.
+8. **A timing plan** and a mock interview.
+
+Prerequisites: the <a href={`${BASE}lld/lessons/machine-coding-protocol/`}>90-minute protocol</a> and <a href={`${BASE}lld/lessons/concurrency-for-lld/`}>concurrency for LLD</a>. The <a href={`${BASE}lld/lessons/classic-problems/`}>classic-problem canon</a> covers the allocator, ledger, cache and state-machine problems. This page is the games-and-engines set.
+
+<Part n="Part One" title="Small and sharp">
+
+Two problems that look like toys. The skill is knowing how little to build.
+
+</Part>
+
+<h2 id="ttt">Chapter 1 · Tic-tac-toe, the 30-minute problem</h2>
+
+**The hook.** *"Design a Tic-tac-toe game. Make the board N by N. Two players, X goes first."* It sounds like a warm-up. It is actually a test: do you notice it is small, and do you finish it cleanly with time left to talk?
+
+<h3 id="ttt-requirements">Requirements and the cut</h3>
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| N by N board, N at least 3, N in a row wins | Win check does not rescan the board | Network play, accounts, a GUI |
+| Players alternate, X first; reject occupied or off-board squares | Reject moves after the game ends | An AI opponent (the follow-up might ask) |
+| Result: in progress, won (with winner), draw | A text render for the demo | Undo (it is the follow-up) |
+
+Two clarifying questions worth asking out loud:
+
+1. *"Is N fixed at 3, or any size, and is it always N in a row?"* This decides whether you need row, column and diagonal counters or a simple scan. Ask it; it signals you see the trap coming.
+2. *"Do I need undo or an AI player?"* If yes, it changes the storage. If no, say you will leave a seam but not build it.
+
+**Find the classes first.** Before the diagram, decide how many classes this deserves. Open the hints one at a time.
+
+<HintLadder
+  hints={[
+    'How many entities does this problem really have? Count the nouns that own a rule, not every noun in the sentence.',
+    'Board, Cell, Player, Move, Game, Rules, WinChecker: most candidates are just data. Which of them owns an invariant (a rule that must never break)?',
+    'Only the game owns rules: whose turn it is, whether a square is free, and when it ends. Mark and Status are enums. A move is a record. One class.',
+  ]}
+  labels={['A small nudge', 'Name the candidates', 'Cut it down', 'Compare with the Java design']}
+>
+
+One `Game` class, two enums (`Mark`, `Status`), one record (`Move`). Interviewers who see seven classes for Tic-tac-toe stop trusting your sense of proportion. The design score here is *proportion*.
+
+</HintLadder>
+
+<h3 id="ttt-diagram">The diagram</h3>
+
+<Figure caption="Tic-tac-toe. One class owns the rules; the counters are what make the win check O(1).">
+  <Mermaid code={`classDiagram
+    class Game {
+      -int n
+      -Mark[][] cells
+      -int[] rows
+      -int[] cols
+      -int diag
+      -int anti
+      -Mark turn
+      -Status status
+      +play(int row, int col) Status
+      +undo()
+      +winner() Mark
+      +render() String
+    }
+    class Mark {
+      <<enum>>
+      X
+      O
+    }
+    class Status {
+      <<enum>>
+      IN_PROGRESS
+      WON
+      DRAW
+    }
+    class Move {
+      <<record>>
+      +int row
+      +int col
+      +Mark mark
+    }
+    Game --> Mark
+    Game --> Status
+    Game o-- Move : history`} />
+</Figure>
+
+<h3 id="ttt-idea">The one idea: counters, not scans</h3>
+
+The slow way checks the whole row, column and both diagonals after every move. That is O(N) per move. The fast way remembers a running score.
+
+Give X the value +1 and O the value -1. Keep one number per row, one per column, and two for the diagonals. When a mark lands on (r, c), add its value to `rows[r]` and `cols[c]`, and to `diag` if `r == c`, and to `anti` if `r + c == n - 1`. A line is won when its counter reaches `n` or `-n`. That is O(1) per move, and it works for any N.
+
+Trace a 3 by 3 game: X plays (0,0): `rows[0] = 1`, `cols[0] = 1`, `diag = 1`. O plays (1,1): `rows[1] = -1`, `cols[1] = -1`, `diag = 0`. X plays (0,1): `rows[0] = 2`. O plays (2,2): `diag = -1`. X plays (0,2): `rows[0] = 3`. Three equals `n`, so X wins. No scan happened.
+
+<h3 id="ttt-code">The code</h3>
+
+```java group=ttt
+import java.util.*;
+
+enum Mark { X, O; Mark other() { return this == X ? O : X; } }
+enum Status { IN_PROGRESS, WON, DRAW }
+
+record Move(int row, int col, Mark mark) {}
+
+static class Game {
+    private final int n;
+    private final Mark[][] cells;
+    private final int[] rows, cols;              // +1 per X, -1 per O; a line is won at +n or -n
+    private int diag, anti;
+    private final Deque<Move> history = new ArrayDeque<>();
+    private Mark turn = Mark.X;
+    private Status status = Status.IN_PROGRESS;
+    private Mark winner;
+
+    Game(int n) {
+        if (n < 3) throw new IllegalArgumentException("board must be at least 3x3");
+        this.n = n;
+        this.cells = new Mark[n][n];
+        this.rows = new int[n];
+        this.cols = new int[n];
+    }
+
+    synchronized Status play(int row, int col) {
+        if (status != Status.IN_PROGRESS) throw new IllegalStateException("game is over");
+        if (row < 0 || row >= n || col < 0 || col >= n) throw new IllegalArgumentException("off the board");
+        if (cells[row][col] != null) throw new IllegalArgumentException("square taken");
+
+        Mark mark = turn;
+        touch(row, col, mark, +1);
+        history.push(new Move(row, col, mark));
+
+        if (Math.abs(rows[row]) == n || Math.abs(cols[col]) == n || Math.abs(diag) == n || Math.abs(anti) == n) {
+            status = Status.WON;
+            winner = mark;
+        } else if (history.size() == n * n) {
+            status = Status.DRAW;
+        } else {
+            turn = mark.other();
+        }
+        return status;
+    }
+
+    // +follow-up: undo is the same bookkeeping run backwards.
+    synchronized void undo() {
+        if (history.isEmpty()) throw new IllegalStateException("nothing to undo");
+        Move last = history.pop();
+        touch(last.row(), last.col(), last.mark(), -1);
+        turn = last.mark();
+        status = Status.IN_PROGRESS;
+        winner = null;
+    }
+
+    // sign +1 puts a mark down, -1 takes it back; both use the same counters
+    private void touch(int row, int col, Mark mark, int sign) {
+        int value = (mark == Mark.X ? 1 : -1) * sign;
+        cells[row][col] = sign > 0 ? mark : null;
+        rows[row] += value;
+        cols[col] += value;
+        if (row == col) diag += value;
+        if (row + col == n - 1) anti += value;
+    }
+
+    synchronized Status status() { return status; }
+    synchronized Mark winner() { return winner; }
+    synchronized Mark turn() { return turn; }
+
+    synchronized String render() {
+        StringBuilder sb = new StringBuilder();
+        for (Mark[] line : cells) {
+            for (Mark m : line) sb.append(m == null ? '.' : m.name().charAt(0));
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+}
+```
+
+<h3 id="ttt-demo">Demo</h3>
+
+The demo is what you run at the end so the interviewer sees it work. Keep it to a dozen lines.
+
+```java group=ttt
+static String tttDemo() {
+    Game g = new Game(3);
+    int[][] script = { {0, 0}, {1, 1}, {0, 1}, {2, 2}, {0, 2} };   // X wins along the top row
+    for (int[] m : script) g.play(m[0], m[1]);
+    return g.render() + g.status() + " " + g.winner();
+}
+```
+
+It returns the board, then `WON X`:
+
+```text
+XXX
+.O.
+..O
+WON X
+```
+
+<h3 id="ttt-trap">The trap</h3>
+
+Two traps, and the second is the quiet one.
+
+1. **Over-engineering.** `IPlayer`, `HumanPlayer`, `BoardRenderer`, `WinStrategy`, `GameFactory`, an event bus. Nothing in the requirements varies, so nothing earns an interface. Say it: *"Nothing varies yet, so I am keeping one class. If you ask for an AI, `Player` becomes the seam."* That sentence is worth more than the interfaces.
+2. **Forgetting a line type.** Rows and columns are easy; the two diagonals are where the counters go missing, and the anti-diagonal (`row + col == n - 1`) is the one people drop. The checker below plays a win on every line type, on 3 by 3 and larger boards, and compares 500 random games against a slow full-board scan.
+
+<h3 id="ttt-follow-up">The follow-up at minute 60</h3>
+
+*"Add undo."* The counters were reversible from the start, because adding a mark and removing it is the same arithmetic with the sign flipped. `history` already stores moves. The whole delta is the `undo` method above plus one `sign` parameter on `touch`:
+
+```java fragment
+// before: touch(int row, int col, Mark mark)  -> put the mark down
+// after:  touch(..., int sign)                -> sign +1 puts down, sign -1 takes back
+synchronized void undo() {
+    Move last = history.pop();
+    touch(last.row(), last.col(), last.mark(), -1);
+    turn = last.mark();
+    status = Status.IN_PROGRESS;
+    winner = null;
+}
+```
+
+<Reveal q="What if they ask for an AI opponent instead?">
+
+Now something varies, so now you add the seam. Introduce `interface Player { int[] chooseMove(Game game); }` with `HumanPlayer` and `RandomPlayer`, and a `play` loop that asks whoever's turn it is. `Game` does not change. The new class lands beside it. Say clearly that you added the interface because the requirement arrived, not before.
+
+</Reveal>
+
+<Reveal q="What if N is 1000 and they ask for K in a row, not N?">
+
+The counters stop working: they only detect a full line. K in a row needs a scan outward from the last move in four directions, counting same marks, which is O(K) per move. That is still cheap. Name the trade: counters are O(1) but only for full lines; a scan is O(K) but handles any K.
+
+</Reveal>
+
+<h3 id="ttt-plan">Timing plan (90-minute round, but this one is 45)</h3>
+
+| Minutes | Do |
+|---|---|
+| 0 to 5 | Clarify: size, undo, AI. State "one class, nothing varies yet" |
+| 5 to 10 | Write the enums and the record. Sketch the counters on paper |
+| 10 to 30 | `Game`: constructor, `play`, win check, `render` |
+| 30 to 38 | Demo and four winning lines plus a draw |
+| 38 to 45 | The follow-up: undo. Then talk about the AI seam |
+
+<RevisionCards id="mc-ttt" title="Tic-tac-toe revision" cards={[
+  { front: 'How do you check a win in O(1)?', back: 'Keep +1 for X and -1 for O in one counter per row, per column, plus two diagonals. A line is won when a counter reaches n or minus n.' },
+  { front: 'How many classes does Tic-tac-toe deserve?', back: 'One Game, two enums (Mark, Status), one record (Move). Nothing varies, so no interfaces yet.' },
+  { front: 'Which cells touch the diagonal counters?', back: 'diag when row == col, anti when row + col == n - 1. The centre of an odd board touches both.' },
+  { front: 'How does undo fall out of the counters?', back: 'Apply the same update with the sign flipped, restore the turn, clear the status.' },
+  { front: 'What is the interview signal here?', back: 'Proportion. You finish a small problem cleanly and say where the seam would go.' },
+]} />
+
+<ChapterDone id="ch-ttt" />
+
+<h2 id="snl">Chapter 2 · Snake & Ladder, make the dice testable</h2>
+
+**The hook.** *"Design Snake & Ladder for any number of players. Run a game."* The mistake is writing `Math.random()` inside the game. The moment you do, you cannot write a deterministic test, and an interviewer who asks "how would you test it?" has caught you.
+
+<h3 id="snl-requirements">Requirements and the cut</h3>
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| Board of size S with snakes (down) and ladders (up) | Validate the board (no chains, no snake at the finish) | GUI, animation |
+| 2 or more players, take turns in order | Reproducible games from a seed | Network play, accounts |
+| Roll a die, move, follow a jump if you land on its start | Exact finish: overshoot means stay put | Variable dice count (two dice) unless asked |
+| First to reach S wins; stop the game | A log of every turn for the demo | Persistence |
+
+Two clarifying questions:
+
+1. *"Do you need the exact number to finish, or does overshoot still win?"* This is the rule people forget. Say what you assume.
+2. *"Does a six give another turn?"* This is the follow-up in disguise. Ask early, build it as an option later.
+
+**Find the classes first.**
+
+<HintLadder
+  hints={[
+    'What changes between a real game and a test? Name the one thing you would love to control.',
+    'The dice. Randomness is the dependency. What kind of object lets you swap a random die for a scripted one?',
+    'Dice is an interface (Strategy). RandomDice takes a seed. ScriptedDice returns fixed numbers for tests. Board owns the jumps. Game owns turns.',
+  ]}
+  labels={['A small nudge', 'The thing to control', 'Name the seam', 'Compare with the Java design']}
+>
+
+`Dice` (interface), `RandomDice(faces, seed)`, `ScriptedDice(rolls)`, `Board(size, jumps)`, `Player(name)`, `SnakeAndLadder` (turn order and winner), `Turn` (a record, one row of the log). Snakes and ladders are one map, because both are just "land on A, end up on B". Do not make two classes.
+
+</HintLadder>
+
+<h3 id="snl-diagram">The diagram</h3>
+
+<Figure caption="Snake & Ladder. Dice is the seam that makes the game testable; the Board owns every jump.">
+  <Mermaid code={`classDiagram
+    class SnakeAndLadder {
+      -Board board
+      -Dice dice
+      -List players
+      -int[] positions
+      -int current
+      +play() Turn
+      +playToEnd(int maxTurns) List
+      +winner() Optional
+    }
+    class Board {
+      -int size
+      -Map jumps
+      +resolve(int square) int
+    }
+    class Dice {
+      <<interface>>
+      +roll() int
+      +faces() int
+    }
+    class RandomDice {
+      -Random random
+    }
+    class ScriptedDice {
+      -int[] rolls
+    }
+    class Player {
+      <<record>>
+      +String name
+    }
+    class Turn {
+      <<record>>
+      +Player player
+      +int roll
+      +int from
+      +int stop
+      +int to
+      +boolean won
+    }
+    SnakeAndLadder --> Board
+    SnakeAndLadder --> Dice
+    SnakeAndLadder o-- Player
+    SnakeAndLadder ..> Turn : returns
+    Dice <|.. RandomDice
+    Dice <|.. ScriptedDice`} />
+</Figure>
+
+<h3 id="snl-code">The code</h3>
+
+The dice first. `RandomDice` takes a seed, so the same seed gives the same game:
+
+```java group=snl
+import java.util.*;
+import java.util.function.*;
+
+interface Dice { int roll(); int faces(); }
+
+static class RandomDice implements Dice {
+    private final Random random;
+    private final int faces;
+    RandomDice(int faces, long seed) { this.faces = faces; this.random = new Random(seed); }
+    public int roll() { return random.nextInt(faces) + 1; }
+    public int faces() { return faces; }
+}
+
+static class ScriptedDice implements Dice {           // tests and demos: you decide every roll
+    private final int[] rolls;
+    private int next;
+    ScriptedDice(int... rolls) { this.rolls = rolls; }
+    public int roll() { return rolls[next++]; }
+    public int faces() { return 6; }
+}
+
+record Player(String name) {}
+
+record Turn(Player player, int roll, int from, int stop, int to, boolean won) {
+    String describe() {
+        String jump = to > stop ? " (ladder)" : to < stop ? " (snake)" : "";
+        String blocked = stop == from ? " (needs exact roll)" : "";
+        return player.name() + " rolls " + roll + ": " + from + " -> " + to + jump + blocked + (won ? " WINS" : "");
+    }
+}
+```
+
+The board owns the jump rules and validates them when it is built. A bad board should fail at construction, not halfway through a game:
+
+```java group=snl
+static class Board {
+    final int size;
+    private final Map<Integer, Integer> jumps;
+
+    Board(int size, Map<Integer, Integer> jumps) {
+        if (size < 2) throw new IllegalArgumentException("board too small");
+        for (Map.Entry<Integer, Integer> e : jumps.entrySet()) {
+            int start = e.getKey(), end = e.getValue();
+            if (start < 2 || start >= size) throw new IllegalArgumentException("jump must start inside the board, not on 1 or the finish: " + start);
+            if (end < 1 || end > size || end == start) throw new IllegalArgumentException("bad jump end: " + end);
+            if (jumps.containsKey(end)) throw new IllegalArgumentException("jumps may not chain: " + start + " -> " + end);
+        }
+        this.size = size;
+        this.jumps = Map.copyOf(jumps);
+    }
+
+    int resolve(int square) { return jumps.getOrDefault(square, square); }
+}
+```
+
+The game owns turn order and the winner. Positions start at 0, meaning "not on the board yet":
+
+```java group=snl
+static class SnakeAndLadder {
+    private final Board board;
+    private final Dice dice;
+    private final List<Player> players;
+    private final int[] position;
+    private final IntPredicate extraTurn;            // +follow-up: which rolls give another go
+    private int current;
+    private Player winner;
+
+    SnakeAndLadder(Board board, Dice dice, List<Player> players) {
+        this(board, dice, players, roll -> false);
+    }
+
+    SnakeAndLadder(Board board, Dice dice, List<Player> players, IntPredicate extraTurn) {
+        if (players.size() < 2) throw new IllegalArgumentException("need at least two players");
+        if (new HashSet<>(players).size() != players.size()) throw new IllegalArgumentException("duplicate player");
+        this.board = board;
+        this.dice = dice;
+        this.players = List.copyOf(players);
+        this.position = new int[players.size()];
+        this.extraTurn = extraTurn;
+    }
+
+    synchronized Turn play() {
+        if (winner != null) throw new IllegalStateException("game is over");
+        Player player = players.get(current);
+        int from = position[current];
+        int roll = dice.roll();
+        int stop = from + roll > board.size ? from : from + roll;      // exact finish: overshoot stays put
+        int to = board.resolve(stop);
+        position[current] = to;
+
+        boolean won = to == board.size;
+        if (won) winner = player;
+        else if (!extraTurn.test(roll)) current = (current + 1) % players.size();   // +follow-up: skip this when the roll earns another go
+        return new Turn(player, roll, from, stop, to, won);
+    }
+
+    synchronized List<Turn> playToEnd(int maxTurns) {
+        List<Turn> log = new ArrayList<>();
+        while (winner == null && log.size() < maxTurns) log.add(play());   // a cap, because a bad board can loop forever
+        return log;
+    }
+
+    synchronized Optional<Player> winner() { return Optional.ofNullable(winner); }
+    synchronized int positionOf(Player p) { return position[players.indexOf(p)]; }
+}
+```
+
+<h3 id="snl-demo">Demo</h3>
+
+A scripted game: a 20-square board, a ladder from 2 to 15 and a snake from 18 to 6.
+
+```java group=snl
+static List<String> snlDemo() {
+    Board board = new Board(20, Map.of(2, 15, 18, 6));
+    Player asha = new Player("Asha"), ben = new Player("Ben");
+    Dice dice = new ScriptedDice(2, 6, 3, 4, 6, 3, 5, 6, 3);
+    SnakeAndLadder game = new SnakeAndLadder(board, dice, List.of(asha, ben));
+    List<String> lines = new ArrayList<>();
+    for (Turn t : game.playToEnd(50)) lines.add(t.describe());
+    return lines;
+}
+```
+
+The first line is `Asha rolls 2: 0 -> 15 (ladder)`, the third is `Asha rolls 3: 15 -> 6 (snake)`, and the last is `Asha rolls 3: 17 -> 20 WINS`.
+
+<h3 id="snl-trap">The trap</h3>
+
+1. **`new Random()` or `Math.random()` inside the game.** You cannot test it, and the interviewer will ask how you would. A `Dice` interface with a seed is the answer.
+2. **Forgetting the exact-finish rule, or deciding it silently.** Say your assumption. The code above keeps you in place on overshoot.
+3. **Chained jumps.** A ladder that ends on a snake's head can create loops or surprises. The board rejects chains at construction. That one `containsKey` line is the "I thought about bad input" signal.
+4. **Modelling snakes and ladders as two classes.** They are one idea: a jump from A to B. Direction is just `end > start`.
+
+<h3 id="snl-follow-up">The follow-up at minute 60</h3>
+
+*"A six gives another turn."* The `IntPredicate extraTurn` hook already lives in `play()`. The delta is exactly three lines: the field, the extra constructor, and the `else if` condition. Use it like this:
+
+```java fragment
+new SnakeAndLadder(board, dice, players, roll -> roll == dice.faces());   // a six (the top face) rolls again
+```
+
+Be honest about what you did: you did not build a rules engine. One predicate was enough for one rule. If they then ask "three sixes in a row loses the turn", that needs state per player, and *that* is when `extraTurn` grows into a small `TurnRule` object.
+
+<Reveal q="How do you prove two runs with the same seed are identical?">
+
+Run `playToEnd` twice with fresh `RandomDice(6, 42)` and compare the logs; they must be equal. Run with a different seed and the logs differ with overwhelming probability. The checker for this page does exactly that. This is the answer to "how do you test a random game".
+
+</Reveal>
+
+<h3 id="snl-plan">Timing plan</h3>
+
+| Minutes | Do |
+|---|---|
+| 0 to 8 | Clarify exact finish and sixes; list must and won't; name the Dice seam |
+| 8 to 20 | `Dice`, `RandomDice`, `ScriptedDice`, `Player`, `Turn` |
+| 20 to 35 | `Board` with validation, then `SnakeAndLadder.play` |
+| 35 to 50 | `playToEnd`, the demo with a scripted game, a seeded game |
+| 50 to 60 | Tests: ladder, snake, overshoot, win, turn order, same seed same game |
+| 60 to 70 | The follow-up: a six rolls again |
+
+<RevisionCards id="mc-snl" title="Snake & Ladder revision" cards={[
+  { front: 'Why is Dice an interface?', back: 'Randomness is the dependency. A seeded RandomDice for play and a ScriptedDice for tests make every game reproducible.' },
+  { front: 'Snakes and ladders: one class or two?', back: 'One Board with a map from start to end. Both are "land on A, end on B".' },
+  { front: 'What does the Board validate?', back: 'Jumps start inside the board (not on 1 or the finish), end on the board, end differs from start, and no jump ends on another jump start.' },
+  { front: 'What is the exact-finish rule?', back: 'If position plus roll exceeds the size, the player stays where they are.' },
+  { front: 'How do you add "a six rolls again"?', back: 'An IntPredicate extraTurn checked when advancing the turn. One predicate for one rule.' },
+]} />
+
+<ChapterDone id="ch-snl" />
+
+<Part n="Part Two" title="Rules and time">
+
+Two problems where the design is the answer. Chess is about where each rule lives. The scheduler is about waiting correctly.
+
+</Part>
+
+<h2 id="chess">Chapter 3 · Chess move validation, each piece owns its geometry</h2>
+
+**The hook.** *"Design Chess. Given a board and a move, tell me if it is legal."* This one scares people because chess has a lot of rules. The trick is the cut. You build the *legal move* part, not the whole game, and you say so in the first two minutes.
+
+<h3 id="chess-requirements">Requirements and the cut</h3>
+
+| Must | Should | Won't (say so out loud) |
+|---|---|---|
+| Standard 8 by 8 start position | Detect check, checkmate and stalemate | Castling |
+| Each piece moves by its own rule | Report all legal moves for a square | En passant |
+| Pieces cannot jump over others (except the knight) | Alternate turns, reject the wrong colour | Pawn promotion (a pawn on the last rank just stays) |
+| Capture an enemy piece, never your own | | Draw rules (repetition, 50 moves), clocks, notation parsing |
+| A move may not leave your own king in check | | A chess engine or AI |
+
+Say the won't list *first*. Something like: *"I will build legal move validation including check, checkmate and stalemate. I am leaving out castling, en passant and promotion; each is one extra rule I can add after, and I will show where."* That sentence protects your 90 minutes.
+
+Two clarifying questions:
+
+1. *"Do you want check and checkmate detection, or only per-piece movement?"* The answer sets the scope of the whole round.
+2. *"How do you want to name squares: coordinates or algebraic like e2?"* Choose algebraic for the demo, but keep a `Pos` record inside.
+
+**Find the classes first.** The key question is *who knows what*.
+
+<HintLadder
+  hints={[
+    'A bishop moves diagonally. A rook moves in straight lines. Who should know that? And who should know that a piece in the way stops it?',
+    'The piece knows its own geometry: the directions it can travel. The board knows what is in the way. If a bishop also checked for blockers, every piece would repeat that logic.',
+    'Each piece kind has a Movement strategy returning rays: ordered lists of squares along one direction. The Board walks each ray and stops at the first occupied square. Pawns need a mode on the ray because they move and capture differently.',
+  ]}
+  labels={['A small nudge', 'Who knows what', 'The split', 'Compare with the Java design']}
+>
+
+`Pos` (record), `Color`, `Kind` (enum that carries a `Movement`), `Piece` (kind + color), `Movement` (interface: `rays(from, color)`), `Ray` (squares plus a `Mode`), `Board` (grid, blocking, check test), `ChessGame` (turn and status). The split that matters: **geometry belongs to the piece, blocking belongs to the board.** That is why there is no knight ladder anywhere.
+
+</HintLadder>
+
+<h3 id="chess-diagram">The diagram</h3>
+
+<Figure caption="Chess validation. Movement gives the geometry; Board gives blocking and the check test; ChessGame gives turns.">
+  <Mermaid code={`classDiagram
+    class ChessGame {
+      -Board board
+      -Color turn
+      +move(Pos from, Pos to)
+      +status() GameStatus
+    }
+    class Board {
+      -Piece[][] grid
+      +reachable(Pos from) List
+      +legalMoves(Pos from) List
+      +inCheck(Color side) boolean
+      +hasAnyLegalMove(Color side) boolean
+    }
+    class Piece {
+      <<record>>
+      +Kind kind
+      +Color color
+    }
+    class Kind {
+      <<enum>>
+      KING
+      QUEEN
+      ROOK
+      BISHOP
+      KNIGHT
+      PAWN
+      +Movement movement
+    }
+    class Movement {
+      <<interface>>
+      +rays(Pos from, Color c) List
+    }
+    class Ray {
+      <<record>>
+      +List squares
+      +Mode mode
+    }
+    ChessGame --> Board
+    Board o-- Piece
+    Piece --> Kind
+    Kind --> Movement
+    Movement ..> Ray : returns`} />
+</Figure>
+
+<h3 id="chess-idea">The four ideas</h3>
+
+1. **A ray is an ordered line of squares in one direction.** A rook has four long rays. A knight has eight rays of length one (each jump is its own ray, so nothing blocks it). The board has one loop for all of them.
+2. **Blocking is one loop on the board.** Walk the ray in order. Empty square: it is reachable, keep going. Enemy piece: it is reachable (a capture), stop. Own piece: stop, not reachable.
+3. **The pawn is the one odd piece.** It moves forward only onto *empty* squares, but captures diagonally only onto *enemy* squares. Give each ray a `Mode`: `MOVE_OR_CAPTURE`, `MOVE_ONLY` or `CAPTURE_ONLY`, and the pawn stops being special in the board.
+4. **"Would this leave my king in check?" is try, test, undo.** Make the move on the grid, ask `inCheck(mySide)`, put everything back. It is not elegant, but it is 8 lines and obviously correct, and an interviewer will accept it for a 90-minute round.
+
+<h3 id="chess-code">The code</h3>
+
+Squares and the movement vocabulary. Row 0 is the black back rank, so `e2` is row 6, col 4. `Pos.of("e2")` hides that:
+
+```java group=chess
+import java.util.*;
+import java.util.stream.*;
+
+enum Color { WHITE, BLACK; Color other() { return this == WHITE ? BLACK : WHITE; } }
+
+record Pos(int row, int col) {                // row 0 is rank 8 (black's back rank); col 0 is file a
+    static Pos of(String sq) { return new Pos(8 - (sq.charAt(1) - '0'), sq.charAt(0) - 'a'); }
+    boolean onBoard() { return row >= 0 && row < 8 && col >= 0 && col < 8; }
+    Pos plus(int dr, int dc) { return new Pos(row + dr, col + dc); }
+    @Override public String toString() { return "" + (char) ('a' + col) + (8 - row); }
+}
+
+enum Mode { MOVE_OR_CAPTURE, MOVE_ONLY, CAPTURE_ONLY }
+
+record Ray(List<Pos> squares, Mode mode) {}
+
+interface Movement { List<Ray> rays(Pos from, Color color); }
+```
+
+The geometry. Each factory returns a `Movement`; no piece class is needed:
+
+```java group=chess
+static final class Movements {
+    static final int[][] ORTHO = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    static final int[][] DIAG = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+    static final int[][] ALL = Stream.concat(Arrays.stream(ORTHO), Arrays.stream(DIAG)).toArray(int[][]::new);
+    static final int[][] JUMPS = {{1, 2}, {2, 1}, {-1, 2}, {-2, 1}, {1, -2}, {2, -1}, {-1, -2}, {-2, -1}};
+
+    static Movement slide(int[][] dirs) {                  // rook, bishop, queen: one long ray per direction
+        return (from, color) -> {
+            List<Ray> rays = new ArrayList<>();
+            for (int[] d : dirs) {
+                List<Pos> line = new ArrayList<>();
+                for (Pos p = from.plus(d[0], d[1]); p.onBoard(); p = p.plus(d[0], d[1])) line.add(p);
+                rays.add(new Ray(line, Mode.MOVE_OR_CAPTURE));
+            }
+            return rays;
+        };
+    }
+
+    static Movement step(int[][] dirs) {                   // king, knight: one square per ray, so nothing "blocks" a jump
+        return (from, color) -> {
+            List<Ray> rays = new ArrayList<>();
+            for (int[] d : dirs) {
+                Pos to = from.plus(d[0], d[1]);
+                if (to.onBoard()) rays.add(new Ray(List.of(to), Mode.MOVE_OR_CAPTURE));
+            }
+            return rays;
+        };
+    }
+
+    static Movement union(Movement a, Movement b) {        // for pieces that move like two others
+        return (from, color) -> {
+            List<Ray> rays = new ArrayList<>(a.rays(from, color));
+            rays.addAll(b.rays(from, color));
+            return rays;
+        };
+    }
+
+    static final Movement PAWN = (from, color) -> {
+        int dr = color == Color.WHITE ? -1 : 1;
+        int home = color == Color.WHITE ? 6 : 1;
+        List<Pos> ahead = new ArrayList<>();
+        Pos one = from.plus(dr, 0), two = from.plus(2 * dr, 0);
+        if (one.onBoard()) ahead.add(one);
+        if (from.row() == home && two.onBoard()) ahead.add(two);     // the double step only from home
+        List<Ray> rays = new ArrayList<>(List.of(new Ray(ahead, Mode.MOVE_ONLY)));
+        for (int dc : new int[]{-1, 1}) {
+            Pos diagonal = from.plus(dr, dc);
+            if (diagonal.onBoard()) rays.add(new Ray(List.of(diagonal), Mode.CAPTURE_ONLY));
+        }
+        return rays;
+    };
+}
+
+enum Kind {
+    KING(Movements.step(Movements.ALL)),
+    QUEEN(Movements.slide(Movements.ALL)),
+    ROOK(Movements.slide(Movements.ORTHO)),
+    BISHOP(Movements.slide(Movements.DIAG)),
+    KNIGHT(Movements.step(Movements.JUMPS)),
+    PAWN(Movements.PAWN);
+
+    final Movement movement;
+    Kind(Movement movement) { this.movement = movement; }
+}
+
+record Piece(Kind kind, Color color) {}
+```
+
+The board. One loop for blocking, one try-test-undo for check. Everything the board knows about a piece is `kind().movement`:
+
+```java group=chess
+static class Board {
+    private final Piece[][] grid = new Piece[8][8];
+
+    static Board empty() { return new Board(); }
+
+    static Board standard() {
+        Board b = new Board();
+        Kind[] back = {Kind.ROOK, Kind.KNIGHT, Kind.BISHOP, Kind.QUEEN, Kind.KING, Kind.BISHOP, Kind.KNIGHT, Kind.ROOK};
+        for (int c = 0; c < 8; c++) {
+            b.grid[0][c] = new Piece(back[c], Color.BLACK);
+            b.grid[1][c] = new Piece(Kind.PAWN, Color.BLACK);
+            b.grid[6][c] = new Piece(Kind.PAWN, Color.WHITE);
+            b.grid[7][c] = new Piece(back[c], Color.WHITE);
+        }
+        return b;
+    }
+
+    Piece at(Pos p) { return grid[p.row()][p.col()]; }
+    void put(Pos p, Piece piece) { grid[p.row()][p.col()] = piece; }
+
+    /** Where this piece could go ignoring check: its own geometry, the board's blocking. */
+    List<Pos> reachable(Pos from) {
+        Piece piece = at(from);
+        if (piece == null) return List.of();
+        List<Pos> out = new ArrayList<>();
+        for (Ray ray : piece.kind().movement.rays(from, piece.color())) {
+            for (Pos sq : ray.squares()) {
+                Piece other = at(sq);
+                if (other == null) {
+                    if (ray.mode() != Mode.CAPTURE_ONLY) out.add(sq);
+                    continue;                                          // empty: keep walking
+                }
+                if (other.color() != piece.color() && ray.mode() != Mode.MOVE_ONLY) out.add(sq);
+                break;                                                 // occupied: the ray ends here either way
+            }
+        }
+        return out;
+    }
+
+    boolean inCheck(Color side) {
+        Pos king = null;
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            Piece p = grid[r][c];
+            if (p != null && p.kind() == Kind.KING && p.color() == side) king = new Pos(r, c);
+        }
+        if (king == null) return false;                                // partial boards in tests
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            Piece p = grid[r][c];
+            if (p != null && p.color() != side && reachable(new Pos(r, c)).contains(king)) return true;
+        }
+        return false;
+    }
+
+    /** Reachable squares, minus any move that leaves the mover's own king attacked. */
+    List<Pos> legalMoves(Pos from) {
+        Piece piece = at(from);
+        List<Pos> legal = new ArrayList<>();
+        for (Pos to : reachable(from)) {
+            Piece captured = at(to);
+            put(to, piece); put(from, null);                           // try it
+            boolean safe = !inCheck(piece.color());
+            put(from, piece); put(to, captured);                       // undo it
+            if (safe) legal.add(to);
+        }
+        return legal;
+    }
+
+    boolean hasAnyLegalMove(Color side) {
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            Piece p = grid[r][c];
+            if (p != null && p.color() == side && !legalMoves(new Pos(r, c)).isEmpty()) return true;
+        }
+        return false;
+    }
+}
+```
+
+The game adds turns and the result. `synchronized` is there because two clients might submit a move at the same moment; the turn check means exactly one succeeds:
+
+```java group=chess
+enum GameStatus { ACTIVE, CHECK, CHECKMATE, STALEMATE }
+
+static class ChessGame {
+    private final Board board;
+    private Color turn = Color.WHITE;
+
+    ChessGame() { this(Board.standard()); }
+    ChessGame(Board board) { this.board = board; }
+
+    synchronized void move(String from, String to) { move(Pos.of(from), Pos.of(to)); }
+
+    synchronized void move(Pos from, Pos to) {
+        GameStatus s = status();
+        if (s == GameStatus.CHECKMATE || s == GameStatus.STALEMATE) throw new IllegalStateException("game is over: " + s);
+        Piece piece = board.at(from);
+        if (piece == null) throw new IllegalArgumentException("no piece on " + from);
+        if (piece.color() != turn) throw new IllegalStateException("it is " + turn + "'s turn");
+        if (!board.legalMoves(from).contains(to)) throw new IllegalArgumentException("illegal move " + from + " to " + to);
+        board.put(to, piece);                                          // a capture simply overwrites
+        board.put(from, null);
+        turn = turn.other();
+    }
+
+    synchronized GameStatus status() {
+        boolean check = board.inCheck(turn);
+        boolean canMove = board.hasAnyLegalMove(turn);
+        if (!canMove) return check ? GameStatus.CHECKMATE : GameStatus.STALEMATE;
+        return check ? GameStatus.CHECK : GameStatus.ACTIVE;
+    }
+
+    synchronized Color turn() { return turn; }
+    synchronized List<Pos> legalMoves(String square) {          // only the side to move has legal moves
+        Piece piece = board.at(Pos.of(square));
+        return piece == null || piece.color() != turn ? List.of() : board.legalMoves(Pos.of(square));
+    }
+}
+```
+
+<h3 id="chess-demo">Demo</h3>
+
+The fool's mate is the shortest checkmate. Four moves, and it exercises pawn steps, a queen slide, blocking and the check test:
+
+```java group=chess
+static GameStatus chessDemo() {
+    ChessGame game = new ChessGame();
+    game.move("f2", "f3");      // white pawn one step
+    game.move("e7", "e5");      // black pawn two steps from home
+    game.move("g2", "g4");      // white pawn two steps
+    game.move("d8", "h4");      // black queen slides the long diagonal: checkmate
+    return game.status();       // CHECKMATE
+}
+```
+
+<h3 id="chess-trap">The trap</h3>
+
+1. **The `if (piece == KNIGHT) ... else if (piece == BISHOP)` ladder.** It grows with every piece, and the follow-up ("add a new piece") means editing the ladder. The `Movement` per kind is the answer to the Open/Closed question the interviewer is fishing for.
+2. **Putting blocking inside each piece.** Then you repeat the "stop at the first occupied square" loop six times. One loop in the board, because blocking is a board fact.
+3. **Treating the pawn as a normal slider.** It captures where it cannot move and moves where it cannot capture. The `Mode` on a ray fixes that without an `if (pawn)` anywhere in the board. A bonus: the king-in-check test works for free, because a pawn's forward ray is `MOVE_ONLY` and never "attacks" the king.
+4. **Ignoring check.** A move is legal only if your king is not attacked afterwards. Without it, a pinned piece can walk away. The try, test, undo loop is the whole fix.
+5. **Silently building castling at minute 70.** You stated it is out of scope. Keep it out, and point at where it would go.
+
+<h3 id="chess-follow-up">The follow-up at minute 60</h3>
+
+*"Add the Archbishop, a piece that moves like a bishop and a knight combined."* The design was built for this. Nothing in `Board`, `ChessGame`, `Piece` or any other piece changes. The delta is one enum constant:
+
+```java fragment
+ARCHBISHOP(Movements.union(Movements.slide(Movements.DIAG), Movements.step(Movements.JUMPS))),
+```
+
+`union` is already in the code above. If you had written the `if` ladder, this follow-up would be the moment the interviewer watches you edit the board.
+
+<Reveal q="Where would castling go?">
+
+Not in `Movement`, because castling depends on history (has the king or rook moved?) and on the board (are the squares between them empty and not attacked?). It is a **special move** that the game offers when its conditions hold. You would add `hasMoved` to `Piece` (or a set of moved squares to the game), and a `specialMoves(color)` step in `ChessGame` that adds king-two-squares as a legal target. En passant and promotion are the same shape: they need game history or a choice. Say that, and you have shown you understand the boundary of the design without building it.
+
+</Reveal>
+
+<Reveal q="How would you speed up the check test?">
+
+Right now `inCheck` scans 64 squares and recomputes every enemy piece's reach, and `legalMoves` runs it per candidate. For a validator that is fine (a few thousand operations). For an engine searching millions of positions you would keep a king position, use attack maps or bitboards, and avoid allocating lists. Say that honestly: the simple version is correct, and you know the optimisation path.
+
+</Reveal>
+
+<h3 id="chess-plan">Timing plan</h3>
+
+| Minutes | Do |
+|---|---|
+| 0 to 8 | State the cut (no castling, en passant, promotion). Ask about check detection. Name the split: geometry on the piece, blocking on the board |
+| 8 to 20 | `Pos`, `Color`, `Mode`, `Ray`, `Movement`. Write `slide`, `step` and `Kind` |
+| 20 to 35 | `Board.reachable`, then `standard()` and a quick print |
+| 35 to 48 | The pawn movement and its tests: forward, double step, diagonal capture only |
+| 48 to 60 | `legalMoves` with try, test, undo; `inCheck`; the pinned-piece test |
+| 60 to 72 | `ChessGame`: turn, `move`, `status`; the fool's mate demo |
+| 72 to 80 | The follow-up: Archbishop. Then castling talk |
+
+<RevisionCards id="mc-chess" title="Chess revision" cards={[
+  { front: 'Who owns what in chess validation?', back: 'The piece kind owns its geometry (rays). The board owns blocking and the check test. The game owns turns and status.' },
+  { front: 'What is a ray?', back: 'An ordered list of squares in one direction plus a mode. The board walks it and stops at the first occupied square.' },
+  { front: 'How does the pawn fit without special cases?', back: 'Its forward ray is MOVE_ONLY, its diagonal rays are CAPTURE_ONLY. The board loop handles the rest.' },
+  { front: 'How do you test "does this leave my king in check"?', back: 'Make the move on the grid, ask inCheck(mySide), undo the move. Keep the move only if it was safe.' },
+  { front: 'What did you leave out and say so?', back: 'Castling, en passant, promotion, draw rules. Each needs history or a choice and goes in the game layer, not in Movement.' },
+  { front: 'How do you add a new piece?', back: 'One enum constant carrying a Movement, built from slide, step or union.' },
+]} />
+
+<ChapterDone id="ch-chess" />
+
+<h2 id="scheduler">Chapter 4 · Task scheduler, wait without burning a CPU</h2>
+
+**The hook.** *"Design a task scheduler. I should be able to run a task after a delay, run it repeatedly, and cancel it."* This is the concurrency problem of the set. It is also the one where a loop with `Thread.sleep(10)` and a `while (true)` is the answer that loses.
+
+<h3 id="sched-requirements">Requirements and the cut</h3>
+
+| Must | Should | Won't (say so) |
+|---|---|---|
+| `schedule(task, delay)` runs once after the delay | Tasks run on a small pool, so one slow task does not delay others | Persistence across restarts |
+| `scheduleAtFixedRate(task, initial, period)` | A throwing task does not kill the scheduler or the series | Cron expressions, distributed scheduling |
+| `cancel()` on the returned handle | Injectable clock so tests never sleep | Priorities between tasks with the same time |
+| Idle scheduler uses no CPU; an earlier task wakes the worker | Clean `close()` | Exactly-once across crashes |
+
+Two clarifying questions:
+
+1. *"If a periodic task runs longer than its period, may two runs overlap?"* The default most libraries choose is no. Ask, then say what you pick: skip the overlapping run.
+2. *"Does cancel interrupt a run in progress, or only stop future runs?"* Future runs only is the safe default; interrupting is a follow-up.
+
+**Find the classes first.**
+
+<HintLadder
+  hints={[
+    'The scheduler must always know which task is due soonest. What data structure answers "what is next" cheaply?',
+    'A priority queue ordered by due time. Now the worker thread: how does it sleep until the head is due, and wake early if a sooner task arrives?',
+    'A lock with a Condition. The worker waits with a timeout of (head due minus now). Adding a task that becomes the new head signals the condition. Cancel does not need to touch the queue at all.',
+  ]}
+  labels={['A small nudge', 'Name the structure', 'The waiting rule', 'Compare with the Java design']}
+>
+
+`TaskScheduler` (queue, lock, condition, one worker thread, a pool that runs the tasks), `Entry` (a queued task: due time, period, sequence number, cancelled flag), `Handle` (the interface callers see: `cancel`, `isCancelled`), and `Clock` from `java.time`. The worker only *dispatches*. Tasks run on the pool, so a slow task never blocks the next due one.
+
+</HintLadder>
+
+<h3 id="sched-diagram">The diagram</h3>
+
+<Figure caption="Task scheduler. The worker sleeps on a Condition until the head is due, then hands the task to a pool.">
+  <Mermaid code={`classDiagram
+    class TaskScheduler {
+      -Clock clock
+      -PriorityQueue queue
+      -ReentrantLock lock
+      -Condition changed
+      -ExecutorService pool
+      -Thread worker
+      +schedule(Runnable r, Duration delay) Handle
+      +scheduleAtFixedRate(Runnable r, Duration initial, Duration period) Handle
+      +scheduleWithFixedDelay(Runnable r, Duration initial, Duration delay) Handle
+      +poke()
+      +pending() int
+      +close()
+    }
+    class Handle {
+      <<interface>>
+      +cancel() boolean
+      +isCancelled() boolean
+    }
+    class Entry {
+      -long due
+      -long periodMs
+      -long seq
+      -AtomicBoolean cancelled
+      -AtomicBoolean running
+      +run()
+      +compareTo(Entry o) int
+    }
+    TaskScheduler o-- Entry
+    Entry ..|> Handle
+    TaskScheduler --> Clock`} />
+</Figure>
+
+<h3 id="sched-idea">The idea in six lines</h3>
+
+The worker loop, in words. It is the part to say out loud and the part to type from memory:
+
+1. Take the lock.
+2. Look at the head of the queue. If empty, `await()` with no timeout. Something will signal when a task arrives.
+3. If the head is not due, `await(head.due - now)`. Wake early if signalled; wake on time otherwise. Loop and re-check, because wake-ups can be spurious.
+4. If the head is due, remove it. Skip it if it was cancelled.
+5. If it is periodic, put the next run back in the queue (`due + period`).
+6. Hand it to the pool. Loop.
+
+Two rules keep this correct. **Always re-read the head after every wake-up** (a sooner task may have arrived). **Always signal when a new task becomes the head** (otherwise the worker sleeps through it). That second one is the lost wake-up, the classic bug in this problem.
+
+<h3 id="sched-code">The code</h3>
+
+First the clock. A scheduler that asks `Clock` for the time can be driven by a hand-moved clock in tests:
+
+```java group=sched
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.concurrent.locks.*;
+
+static class ManualClock extends Clock {               // time moves only when a test says so
+    private long millis;
+    ManualClock(long startMillis) { this.millis = startMillis; }
+    synchronized void advance(long ms) { millis += ms; }
+    @Override public synchronized long millis() { return millis; }
+    @Override public Instant instant() { return Instant.ofEpochMilli(millis()); }
+    @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+    @Override public Clock withZone(ZoneId zone) { return this; }
+}
+
+interface Handle {
+    boolean cancel();               // true only for the call that actually cancelled; later calls return false
+    boolean isCancelled();
+}
+```
+
+Now the scheduler itself:
+
+```java group=sched
+static class TaskScheduler implements AutoCloseable {
+    private final Clock clock;
+    private final PriorityQueue<Entry> queue = new PriorityQueue<>();
+    private final ReentrantLock lock = new ReentrantLock();
+    private final Condition changed = lock.newCondition();
+    private final ExecutorService pool;
+    private final Thread worker;
+    private final AtomicInteger failures = new AtomicInteger();
+    private long nextSeq;                                  // guarded by lock; breaks ties so equal due times run in order
+    private boolean closed;                                // guarded by lock
+
+    TaskScheduler(Clock clock, int threads) {
+        this.clock = clock;
+        this.pool = Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "scheduler-task");
+            t.setDaemon(true);
+            return t;
+        });
+        this.worker = new Thread(this::loop, "scheduler-worker");
+        this.worker.setDaemon(true);
+        this.worker.start();                               // every field above is set before the thread can see this
+    }
+
+    public Handle schedule(Runnable task, Duration delay) {
+        return enqueue(task, delay, 0, false);
+    }
+
+    public Handle scheduleAtFixedRate(Runnable task, Duration initial, Duration period) {
+        if (period.toMillis() <= 0) throw new IllegalArgumentException("period must be positive");
+        return enqueue(task, initial, period.toMillis(), false);
+    }
+
+    // +follow-up: the next run starts `delay` after the previous run FINISHES, not after it was due
+    public Handle scheduleWithFixedDelay(Runnable task, Duration initial, Duration delay) {
+        if (delay.toMillis() <= 0) throw new IllegalArgumentException("delay must be positive");
+        return enqueue(task, initial, delay.toMillis(), true);
+    }
+
+    private Handle enqueue(Runnable task, Duration initial, long periodMs, boolean fixedDelay) {
+        if (initial.isNegative()) throw new IllegalArgumentException("delay must not be negative");
+        lock.lock();
+        try {
+            if (closed) throw new IllegalStateException("scheduler is closed");
+            Entry e = new Entry(this, task, clock.millis() + initial.toMillis(), periodMs, fixedDelay, nextSeq++);
+            queue.add(e);
+            if (queue.peek() == e) changed.signalAll();    // new earliest task: the worker may be asleep for much longer
+            return e;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void loop() {
+        lock.lock();
+        try {
+            while (!closed) {
+                Entry head = queue.peek();
+                if (head == null) { changed.await(); continue; }                 // idle: no timeout, no CPU
+                long wait = head.due - clock.millis();
+                if (wait > 0) { changed.await(wait, TimeUnit.MILLISECONDS); continue; }   // re-read the head after any wake-up
+
+                queue.poll();
+                if (head.cancelled.get()) continue;                              // lazy removal: cancelled entries are skipped here
+                if (head.periodMs > 0 && !head.fixedDelay) {
+                    head.due += head.periodMs;                                   // fixed rate: from the schedule, so it does not drift
+                    queue.add(head);
+                }
+                pool.execute(head);                                              // never run user code on the worker
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void requeue(Entry e) {                                              // used by fixed-delay entries after a run
+        lock.lock();
+        try {
+            if (closed || e.cancelled.get()) return;
+            e.due = clock.millis() + e.periodMs;
+            queue.add(e);
+            if (queue.peek() == e) changed.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** For tests with a manual clock: the worker cannot see the clock move, so wake it to re-check. */
+    public void poke() {
+        lock.lock();
+        try { changed.signalAll(); } finally { lock.unlock(); }
+    }
+
+    public int pending() {                                                       // cancelled entries are not counted
+        lock.lock();
+        try { return (int) queue.stream().filter(e -> !e.cancelled.get()).count(); } finally { lock.unlock(); }
+    }
+
+    public int failures() { return failures.get(); }
+
+    @Override public void close() {
+        lock.lock();
+        try { closed = true; queue.clear(); changed.signalAll(); } finally { lock.unlock(); }
+        pool.shutdown();
+        try { worker.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    static final class Entry implements Handle, Comparable<Entry>, Runnable {
+        final TaskScheduler owner;
+        final Runnable task;
+        final long periodMs;
+        final boolean fixedDelay;
+        final long seq;
+        long due;                                                                // guarded by owner.lock
+        final AtomicBoolean cancelled = new AtomicBoolean();
+        final AtomicBoolean running = new AtomicBoolean();
+
+        Entry(TaskScheduler owner, Runnable task, long due, long periodMs, boolean fixedDelay, long seq) {
+            this.owner = owner; this.task = task; this.due = due;
+            this.periodMs = periodMs; this.fixedDelay = fixedDelay; this.seq = seq;
+        }
+
+        public boolean cancel() { return cancelled.compareAndSet(false, true); }   // idempotent; the first caller wins
+        public boolean isCancelled() { return cancelled.get(); }
+
+        public int compareTo(Entry o) {
+            int c = Long.compare(due, o.due);
+            return c != 0 ? c : Long.compare(seq, o.seq);
+        }
+
+        public void run() {                                                      // runs on a pool thread
+            if (cancelled.get() || !running.compareAndSet(false, true)) return;  // cancelled, or the previous run is still going: skip
+            try {
+                task.run();
+            } catch (Throwable t) {
+                owner.failures.incrementAndGet();                                // a failing task must not kill the series
+            } finally {
+                running.set(false);
+                if (fixedDelay) owner.requeue(this);
+            }
+        }
+    }
+}
+```
+
+<h3 id="sched-demo">Demo</h3>
+
+The demo uses a manual clock and a one-thread pool, so the order of events is exactly the due order and nothing sleeps for real. The `waitFor` helper polls, which is fine in test code. The scheduler itself never polls:
+
+```java group=sched
+static List<String> schedDemo() throws Exception {
+    ManualClock clock = new ManualClock(0);
+    List<String> events = Collections.synchronizedList(new ArrayList<>());
+    try (TaskScheduler scheduler = new TaskScheduler(clock, 1)) {
+        scheduler.schedule(() -> events.add("once@100"), Duration.ofMillis(100));
+        Handle tick = scheduler.scheduleAtFixedRate(() -> events.add("tick"), Duration.ofMillis(40), Duration.ofMillis(40));
+
+        for (int step = 0; step < 3; step++) {             // 40, 80, 120 milliseconds
+            clock.advance(40);
+            scheduler.poke();
+            waitFor(events, step == 2 ? 4 : step + 1);
+        }
+        tick.cancel();
+        clock.advance(200);
+        scheduler.poke();
+        Thread.sleep(50);                                   // give a wrongly running tick time to show up; none should
+    }
+    return events;                                          // [tick, tick, once@100, tick]
+}
+
+static void waitFor(List<String> events, int n) throws InterruptedException {
+    for (int i = 0; i < 2000 && events.size() < n; i++) Thread.sleep(2);
+}
+```
+
+At 40 and 80 the ticks run; at 120 the one-shot (due 100) runs first, then the third tick (due 120). After `cancel`, advancing 200 more produces nothing.
+
+<h3 id="sched-trap">The trap</h3>
+
+1. **Busy-wait or `Thread.sleep(10)` polling.** It burns CPU while idle and still has up to 10 ms of lateness. The Condition with a timed wait is the answer.
+2. **The lost wake-up.** The worker sleeps for an hour because the head is an hour away. A task due in one second arrives. If `enqueue` does not signal when the new task becomes the head, it runs an hour late. The test below adds a sooner task while the worker is asleep on a later one.
+3. **Running user code on the worker thread.** One slow task would delay everything behind it. The worker only moves tasks from the queue to a pool.
+4. **Removing a cancelled task from the middle of a `PriorityQueue`.** `remove(Object)` is O(n). The lazy approach (flip a flag, skip it when it surfaces) is O(1), and `pending()` simply does not count cancelled entries. State the cost: a cancelled task with a far-off due time stays in memory until then. If that matters, `queue.remove(entry)` is the upgrade.
+5. **Cancel that is not idempotent.** Calling `cancel` twice, from two threads, must be harmless. A compare-and-set returns true exactly once.
+6. **A throwing task killing the periodic series.** The `catch` in `run` counts the failure and carries on. Say whether you chose that; some libraries cancel the series on exception instead.
+7. **Hard-wiring `System.currentTimeMillis()`.** You then cannot test a 10-minute delay without waiting 10 minutes. The injected `Clock` is the testability story, the same one as in the parking lot's fees.
+
+<h3 id="sched-concurrency">Where the threads collide</h3>
+
+| Race | What goes wrong | The guard |
+|---|---|---|
+| Add a task while the worker sleeps | The new head never wakes the worker | `signalAll` when the new entry is the head |
+| `cancel` called twice, or while the task is being dispatched | Double cancel reports success twice; a run starts just after cancel | `compareAndSet` for cancel; `run` re-checks the flag |
+| Periodic task longer than its period | Two runs overlap and corrupt shared state | `running` compare-and-set; the overlapping run is skipped |
+| `close` while tasks are queued | The worker waits forever; tasks run after close | `closed` flag under the lock, `signalAll`, drop the queue |
+| Mutating `due` on a queued entry | The heap order breaks silently | Mutate only after `poll`, before `add`, under the lock |
+
+<h3 id="sched-follow-up">The follow-up at minute 60</h3>
+
+*"Add `scheduleWithFixedDelay`: the next run starts N milliseconds after the previous run finishes."* The queue, the worker loop and the handle are untouched. Fixed rate re-queues at dispatch (`due + period`); fixed delay re-queues at completion (`now + delay`). The delta:
+
+```java fragment
+// 1. Entry gets a boolean fixedDelay (a field and a constructor parameter).
+// 2. loop(): only re-add at dispatch when it is NOT fixed delay:
+if (head.periodMs > 0 && !head.fixedDelay) { head.due += head.periodMs; queue.add(head); }
+// 3. Entry.run(), in finally: after the task finishes, schedule the next one.
+if (fixedDelay) owner.requeue(this);
+```
+
+<Reveal q="Why is a fixed-rate task allowed to catch up, but fixed-delay never does?">
+
+Fixed rate keeps the schedule: runs were due at 40, 80, 120. If the clock jumps to 120 at once, all three are overdue and run back to back (the checker advances the clock by 120 in one step and sees three runs). Fixed delay measures from the end of the last run, so there is never a backlog. Use fixed rate for "do this on the clock" (metrics at every second), and fixed delay for "pause between jobs" (poll, process, rest).
+
+</Reveal>
+
+<Reveal q="Could you use DelayQueue instead of PriorityQueue plus Condition?">
+
+Yes, and say so. `DelayQueue` does the timed waiting for you: entries implement `Delayed`, and `take()` blocks until the head is due. It is less code. The trade-off is the manual clock: `Delayed.getDelay` has to read your clock, and `take()` waits in real time, so tests cannot make time pass instantly without extra tricks. The `PriorityQueue` plus `Condition` version gives you a seam for the clock, and shows you understand what `DelayQueue` does inside. In production use `ScheduledThreadPoolExecutor`, which is this design already written.
+
+</Reveal>
+
+<h3 id="sched-plan">Timing plan</h3>
+
+| Minutes | Do |
+|---|---|
+| 0 to 8 | Clarify overlap and cancel semantics; name the queue and the condition wait |
+| 8 to 20 | `Handle`, `Entry` with `compareTo`, the `Clock` seam |
+| 20 to 40 | `enqueue` with the signal, then the worker loop |
+| 40 to 50 | `cancel`, `close`, the pool for running tasks |
+| 50 to 62 | Tests with a manual clock and `poke`: once, repeating, cancel, sooner-task wake-up |
+| 62 to 75 | The follow-up: fixed delay. Then the DelayQueue and ScheduledThreadPoolExecutor talk |
+
+<RevisionCards id="mc-sched" title="Task scheduler revision" cards={[
+  { front: 'How does the worker wait with no busy loop?', back: 'It takes a lock, then awaits a Condition with a timeout of (head due minus now), or with no timeout when the queue is empty. It re-reads the head after every wake-up.' },
+  { front: 'What is the lost wake-up?', back: 'A new task becomes the earliest but the worker keeps sleeping for the old head. Fix: signal the condition whenever the new entry is the head.' },
+  { front: 'Why not run tasks on the worker thread?', back: 'One slow task would delay everything behind it. The worker only dispatches to a pool.' },
+  { front: 'How do you make cancel idempotent and cheap?', back: 'An AtomicBoolean compare-and-set; the worker skips cancelled entries when they surface. Cancel never touches the queue.' },
+  { front: 'Fixed rate or fixed delay?', back: 'Rate: next due is previous due plus period, requeued at dispatch, can catch up. Delay: next due is finish time plus delay, requeued at completion.' },
+  { front: 'How do tests control time?', back: 'Inject a Clock. A ManualClock advances only when told; poke() wakes the worker to re-read it. No sleeps in the scheduler.' },
+]} />
+
+<ChapterDone id="ch-scheduler" />
+
+<Part n="Part Three" title="Put it together">
+
+The four side by side, and what to drill.
+
+</Part>
+
+<h2 id="mc-comparison">All four side by side</h2>
+
+| | Tic-tac-toe | Snake & Ladder | Chess moves | Task scheduler |
+|---|---|---|---|---|
+| **The skill** | Proportion | Testable randomness | Splitting rules between owners | Correct waiting and cancel |
+| **The seam** | None yet (say where it would go) | `Dice` | `Movement` per kind | `Clock` and `Handle` |
+| **Pattern** | None, on purpose | Strategy | Strategy plus a small rules loop | Producer and consumer with a timed Condition |
+| **Core data structure** | Counters per line | Map of jumps | Rays walked on a grid | Priority queue |
+| **The trap** | Over-engineering | `Math.random()` in the game | The piece `if` ladder | The lost wake-up |
+| **Minute-60 follow-up** | Undo | A six rolls again | A new piece | Fixed delay |
+| **How the design absorbs it** | Run the counters backwards | One predicate | One enum constant | One flag and one requeue |
+| **Time to build** | 45 minutes | 60 minutes | 80 minutes | 75 minutes |
+| **Concurrency** | `synchronized` on `play` | `synchronized` on `play` | `synchronized` on `move` | Lock, condition, atomics |
+
+The pattern across all four: **find the one thing that varies or hurts (the dice, the movement, the clock), put an interface exactly there, and leave everything else a plain class.** Tic-tac-toe is the case where nothing varies and the correct answer is no interface at all.
+
+<Quiz id="mc-games-quiz" title="Check yourself" questions={[
+  {
+    q: 'A 5 by 5 Tic-tac-toe board has X counters per row. What value of a row counter means X has won that row?',
+    options: ['1', '5', '-5', '25'],
+    answer: 1,
+    why: 'X is worth +1, so a full row of X is +5 (n). A full row of O is -5. The check is the absolute value equals n.',
+    kind: 'predict',
+  },
+  {
+    q: 'You write Snake & Ladder with Math.random() inside play(). The interviewer asks how you would test a game where the player lands on a snake. What is the best fix?',
+    options: [
+      'Run the game many times and hope a snake comes up',
+      'Inject a Dice interface and use a scripted implementation in tests',
+      'Make play() public so tests can set the position directly',
+      'Remove snakes from the tests',
+    ],
+    answer: 1,
+    why: 'Randomness is a dependency. Behind an interface, a test decides every roll and the game becomes deterministic. A seed gives reproducibility for real play.',
+    kind: 'scenario',
+  },
+  {
+    q: 'In the chess design, which class should stop a bishop at the first piece in its way?',
+    options: ['The bishop movement', 'The board', 'The game', 'Each Piece instance'],
+    answer: 1,
+    why: 'Blocking is a fact about the board. If each piece did it, the same loop would repeat six times. Movement supplies geometry only.',
+    kind: 'tradeoff',
+  },
+  {
+    q: 'The scheduler worker is asleep waiting for a task due in one hour. A caller schedules a task due in one second. What must enqueue do?',
+    options: [
+      'Nothing, the worker wakes every second anyway',
+      'Signal the condition because the new task is the earliest',
+      'Interrupt the worker thread',
+      'Start a second worker thread',
+    ],
+    answer: 1,
+    why: 'Without the signal the worker keeps sleeping on the old head and the new task runs an hour late. After the signal it re-reads the head and waits only one second.',
+    kind: 'failure',
+  },
+]} />
+
+<h2 id="mc-drill">Drill order</h2>
+
+Do these in order, one per sitting, and close the page before you start typing. The first run is slow and ugly; that is the point. Reading code does not make it type-able.
+
+| # | Drill | Time box | Pass mark |
+|---|---|---|---|
+| 1 | **Tic-tac-toe from a blank file.** `Game`, counters, `play`, `render`. Then undo | 35 minutes | Plays a full game and a draw; you can say why there is one class |
+| 2 | **Snake & Ladder.** `Dice`, `ScriptedDice`, `Board` with validation, `play`. Write the demo with scripted rolls | 50 minutes | A seeded game gives the same log twice; overshoot stays put |
+| 3 | **Chess, pieces only.** `Pos`, `Ray`, `Movement`, `slide`, `step`, `Board.reachable`. No pawns, no check | 40 minutes | Rook, bishop and knight reachable squares from the start position are right |
+| 4 | **Chess, finish.** Pawn modes, `legalMoves`, `inCheck`, `ChessGame`. Play the fool's mate | 45 minutes | Checkmate detected; a pinned piece cannot leave the line |
+| 5 | **Scheduler core.** Queue, lock, condition, worker loop, `schedule` only | 40 minutes | A task runs once at its time, and an idle scheduler uses no CPU |
+| 6 | **Scheduler finish.** Fixed rate, cancel, `close`, manual clock tests, the sooner-task wake-up test | 40 minutes | Cancel twice is safe; the sooner task is not late |
+| 7 | **Timed mock, one problem you did not choose.** Pick a number, use the mock below, 90 minutes, no peeking | 90 minutes | Working demo plus one follow-up |
+
+If a drill takes you twice the time box, do it again the next day. The second run is usually half the time.
+
+<MockInterview
+  id="mc-chess-mock"
+  title="Chess move validation"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and the cut', minutes: 10, prompt: 'Design Chess so that I can ask "is this move legal". Clarify scope, then say what you will not build.', hints: ['Do you need check and checkmate, or only per-piece movement?', 'Which special moves need history (castling, en passant) or a choice (promotion)?', 'State the cut before the first class.'], reveal: 'Must: standard start, per-piece moves, blocking, captures, own-king safety, turns, checkmate and stalemate. Won’t: castling, en passant, promotion, draw rules, AI. Say it in the first two minutes.' },
+    { name: 'Classes and the split', minutes: 15, prompt: 'Name the classes. Who knows a bishop moves diagonally, and who knows it is blocked?', hints: ['Geometry is per piece kind; blocking is shared.', 'A ray is an ordered list of squares in one direction.', 'The pawn moves and captures differently: how do you avoid an if in the board?'], reveal: 'Pos, Color, Kind (carries a Movement), Piece, Ray with a Mode, Board (blocking, inCheck, legalMoves), ChessGame (turn, status). Movement gives rays; the board walks them and stops at the first occupied square.' },
+    { name: 'Core code', minutes: 35, prompt: 'Write slide, step, the board’s reachable and the pawn. Print the legal moves from the start position for a knight and a pawn.', hints: ['One loop on the board handles all rays.', 'Knight and king are rays of length one.', 'Pawn forward is MOVE_ONLY, diagonals are CAPTURE_ONLY.'], reveal: 'slide builds one long ray per direction, step one single-square ray per direction. reachable: empty square adds (unless capture-only) and continues; enemy adds (unless move-only) and stops; own stops. Start position: knight b1 reaches a3 and c3, pawn e2 reaches e3 and e4.' },
+    { name: 'Check and game status', minutes: 15, prompt: 'A move must not leave the mover’s king attacked. Implement it and detect checkmate in the fool’s mate.', hints: ['Try the move, ask inCheck, undo.', 'Checkmate is in check with no legal move; stalemate is not in check with no legal move.', 'The pawn’s forward ray never attacks a king.'], reveal: 'legalMoves: for each reachable square, put the piece, test inCheck(color), restore. status: check = inCheck(turn), canMove = hasAnyLegalMove(turn); no move and check is CHECKMATE, no move without check is STALEMATE.' },
+    { name: 'Follow-up and tests', minutes: 15, prompt: 'Add an Archbishop (bishop plus knight). Then list your tests and where castling would go.', hints: ['Which class changes? Ideally none of the existing ones.', 'Is there a combinator for two Movements?', 'Castling depends on history, so it is a game-level special move.'], reveal: 'One enum constant: ARCHBISHOP(Movements.union(slide(DIAG), step(JUMPS))). Tests: start moves, blocked rook, pawn capture only diagonally, pinned piece, fool’s mate checkmate, a stalemate position, wrong-turn rejection. Castling: a specialMoves step in ChessGame with moved-flags.' },
+  ]}
+  checklist={[
+    'I said what I would not build in the first two minutes',
+    'Geometry is on the piece kind; blocking is in one board loop',
+    'No if-ladder on piece type anywhere',
+    'Check is tested by try, test, undo',
+    'I could add a new piece without editing the board',
+  ]}
+/>
+
+<MockInterview
+  id="mc-scheduler-mock"
+  title="Task scheduler"
+  minutes={90}
+  phases={[
+    { name: 'Requirements and the cut', minutes: 10, prompt: 'Design a task scheduler with run-after-delay, repeat and cancel. Clarify overlap and cancel semantics.', hints: ['Can a periodic task overlap itself?', 'Does cancel stop a run already in progress?', 'What does an idle scheduler do?'], reveal: 'Must: schedule after delay, fixed rate, cancel, no busy waiting, clean close. Should: a pool for tasks, injectable clock, failing tasks do not kill the series. Skip overlapping runs; cancel stops future runs only.' },
+    { name: 'Structure and the waiting rule', minutes: 15, prompt: 'Which data structure orders the tasks, and how does the worker sleep until the head is due?', hints: ['What answers "what is next" cheaply?', 'A timed await on a Condition.', 'What wakes the worker early?'], reveal: 'PriorityQueue by (due, seq). Worker: lock, peek; empty means await; not due means await(head.due - now); due means poll and dispatch. A new head signals the condition.' },
+    { name: 'Core code', minutes: 30, prompt: 'Write enqueue and the worker loop, and run tasks on a pool.', hints: ['Where is signalAll called?', 'Why must the loop re-read the head after waking?', 'Never run user code on the worker.'], reveal: 'enqueue under the lock, signalAll if peek is the new entry. loop: peek, compute wait, await, poll, skip if cancelled, re-add periodic entries at due + period, pool.execute(entry).' },
+    { name: 'Cancel, close, concurrency', minutes: 15, prompt: 'Make cancel idempotent and safe against a run starting. Close the scheduler cleanly. List the races.', hints: ['compareAndSet gives exactly one winner.', 'Cancel does not need to touch the queue.', 'What if the previous run of a periodic task is still going?'], reveal: 'cancelled AtomicBoolean; run re-checks it; running AtomicBoolean skips overlap. close sets closed under the lock, clears the queue, signals, shuts down the pool. Races: lost wake-up, double cancel, overlap, close with pending tasks.' },
+    { name: 'Follow-up and tests', minutes: 20, prompt: 'Add scheduleWithFixedDelay. Then describe how you test a 10-minute delay in milliseconds.', hints: ['When is the next run queued for fixed delay?', 'Inject a Clock.', 'The worker cannot see a manual clock move: how do you wake it?'], reveal: 'Fixed delay requeues in the run’s finally block at now + delay; fixed rate requeues at dispatch. Tests: ManualClock, advance, poke, wait for a latch. Cases: once, repeat with catch-up, cancel twice, a sooner task scheduled while the worker sleeps, a throwing task keeps repeating.' },
+  ]}
+  checklist={[
+    'No sleep-polling loop anywhere in the scheduler',
+    'Adding a new earliest task signals the condition',
+    'Tasks run on a pool, not on the worker',
+    'Cancel is idempotent',
+    'Time comes from an injected Clock',
+  ]}
+/>
+

@@ -85,8 +85,8 @@ export interface Session {
   problems: Problem[]; // ticked as solved when the session is finished
 }
 
-const byLc = new Map<string, { p: DsaProblem; lesson: string; title: string }>();
-for (const pat of DSA) for (const p of pat.problems) byLc.set(p.lc, { p, lesson: pat.lesson ?? '', title: pat.title });
+const byLc = new Map<string, { p: DsaProblem; lesson: string; title: string; core: boolean }>();
+for (const pat of DSA) for (const p of pat.problems) byLc.set(p.lc, { p, lesson: pat.lesson ?? '', title: pat.title, core: !!pat.core });
 
 export const leetcode = (p: DsaProblem) => (p.premium && p.lint ? p.lint : `https://leetcode.com/problems/${p.lc}/`);
 const problem = (lc: string): Problem => {
@@ -104,6 +104,7 @@ export function buildCourse(base: string): Session[] {
   const dsa = (w: Week, day: Day, lcs: string[], timed: boolean): Session => {
     const probs = lcs.map(problem);
     const steps: Step[] = [review];
+    if (lcs.some((lc) => byLc.get(lc)!.core)) steps.push({ text: 'Type this pattern’s template from memory (2 minutes), then check it.', href: `${base}dsa/lessons/core-templates/` });
     for (const p of probs) if (p.lesson && !seenLessons.has(p.lesson)) {
       seenLessons.add(p.lesson);
       steps.push({ text: `Read the ${patternOf(p.slug)} lesson up to its first problem (about 20 minutes).`, href: `${base}dsa/lessons/${p.lesson}/` });
@@ -112,8 +113,14 @@ export function buildCourse(base: string): Session[] {
       ? `${p.name} — timer on, 30 minutes, then the hint ladder.`
       : `${p.name} — read only the problem, name the pattern, brute force out loud, then code it in Java.`, href: p.href });
     return { id: `w${w.w}-${day}`, week: w.w, kind: 'dsa', minutes: 50, problems: probs, steps,
-      title: `${timed ? 'Timed DSA' : 'DSA'}: ${[...new Set(lcs.map(patternOf))].join(' + ')}` };
+      title: `${timed ? 'Timed DSA' : 'DSA'}: ${[...new Set(lcs.map(patternOf))].join(' + ')}${lcs.some((lc) => byLc.get(lc)!.core) ? ' ★ core' : ' · lite'}` };
   };
+
+  const sd = (id: string, week: number, lessons: string[], title: string, minutes = 120): Session => ({ id, week, kind: 'sd', minutes, problems: [], title,
+    steps: [review, ...lessons.flatMap((s) => [
+      { text: `15 minutes, no reading: sketch your own design on paper for this lesson’s problem — requirements → API → boxes → data model → one deep dive.` },
+      { text: 'Read the lesson. Mark where your sketch was wrong. Answer the quizzes; say the 30-second and 2-minute answers out loud before opening them.', href: `${base}sd/lessons/${s}/` }]),
+      { text: 'Mark the lesson complete at the bottom of its page.' }] });
 
   const sync: Step = { text: 'One-time setup: click “🔗 link git sync” in the top bar, so this course and your ticks follow you to any device.' };
   for (const w of WEEKS) {
@@ -145,11 +152,7 @@ export function buildCourse(base: string): Session[] {
           { text: 'Couldn’t do it? That is the useful result: reread its lesson section, then try once more tomorrow.' }] });
     }
 
-    out.push({ id: `w${w.w}-sat`, week: w.w, kind: 'sd', minutes: 120, problems: [], title: `System design: ${w.sat.map((s) => s.replace('pattern-', '').replace(/-/g, ' ')).join(' + ')}`,
-      steps: [review, ...w.sat.flatMap((s) => [
-        { text: `15 minutes, no reading: sketch your own design on paper for this lesson’s problem — requirements → API → boxes → data model → one deep dive.` },
-        { text: 'Read the lesson. Mark where your sketch was wrong. Answer the quizzes; say the 30-second and 2-minute answers out loud before opening them.', href: `${base}sd/lessons/${s}/` }]),
-        { text: 'Mark the lesson complete at the bottom of its page.' }] });
+    out.push(sd(`w${w.w}-sat`, w.w, w.sat, `System design: ${w.sat.map((s) => s.replace('pattern-', '').replace(/-/g, ' ')).join(' + ')}`));
 
     const sun = w.sun, apply = w.apply ? [{ text: w.apply, href: PLAN_URL }] : [];
     if ('mock' in sun) out.push({ id: `w${w.w}-sun`, week: w.w, kind: 'mock', minutes: 60, problems: [], title: `Mock: ${sun.mock.split(':')[0]}`,
@@ -167,22 +170,36 @@ export function buildCourse(base: string): Session[] {
            { text: 'Log all three. Retry any failed part next weekend.', href: PLAN_URL }, ...apply] });
   }
 
-  // Week 17: the final gate is a whole simulated onsite.
+  // Week 17: Boss week — every SD pattern in one design, before the final gate. DSA stays on (re-solves + one unseen each day).
+  const resolve = (id: string, lcs: string[]): Session => ({ id, week: 17, kind: 'resolve', minutes: 50, problems: [], title: 'Boss week · re-solves + one unseen',
+    steps: [review, ...lcs.map((lc) => ({ text: `${problem(lc).name} — 20 minutes, blank file.`, href: problem(lc).href })),
+      { text: '/interview-buddy, "one never-seen medium, 30 minutes". Name the pattern in the first 5 minutes.' }] });
+  out.push(
+    resolve('w17-mon', ['permutation-in-string', 'house-robber']),
+    resolve('w17-tue', ['network-delay-time', 'jump-game']),
+    sd('w17-wed', 17, ['latest-problems'], 'System design: the 2026 set (speed round)', 90),
+    resolve('w17-thu', ['word-break', 'edit-distance']),
+    sd('w17-sat', 17, ['boss-food-delivery'], 'Boss Fight I: food delivery, end to end'),
+    sd('w17-sun', 17, ['boss-ai-agent'], 'Boss Fight II: AI research agent, end to end'),
+  );
+  out.at(-1)!.steps.push({ text: 'Then /interview-buddy, "SD mock: food delivery, cold, 45 minutes". Log the score.', href: PLAN_URL });
+
+  // Week 18: the final gate is a whole simulated onsite.
   const mixed = ['3sum', 'lru-cache', 'koko-eating-bananas', 'course-schedule', 'coin-change', 'merge-intervals'];
   out.push(
-    { id: 'w17-mon', week: 17, kind: 'gate', minutes: 50, title: 'Final gate · DSA round 1', problems: [],
+    { id: 'w18-mon', week: 18, kind: 'gate', minutes: 50, title: 'Final gate · DSA round 1', problems: [],
       steps: [{ text: '/interview-buddy, "onsite DSA round: two never-seen mediums, 45 minutes". Pass = both solved, complexity explained.' }, { text: 'Log it.', href: PLAN_URL }] },
-    { id: 'w17-tue', week: 17, kind: 'resolve', minutes: 50, problems: [], title: 'Final gate · timed re-solves',
+    { id: 'w18-tue', week: 18, kind: 'resolve', minutes: 50, problems: [], title: 'Final gate · timed re-solves',
       steps: mixed.slice(0, 3).map((lc) => ({ text: `${problem(lc).name} — 20 minutes, blank file.`, href: problem(lc).href })) },
-    { id: 'w17-wed', week: 17, kind: 'mock', minutes: 50, problems: [], title: 'Final gate · behavioral round',
+    { id: 'w18-wed', week: 18, kind: 'mock', minutes: 50, problems: [], title: 'Final gate · behavioral round',
       steps: [{ text: '/interview-buddy, "behavioral mock: senior backend, 45 minutes". Use your 5 stories.' }, { text: 'Log it.', href: PLAN_URL }] },
-    { id: 'w17-thu', week: 17, kind: 'mock', minutes: 60, problems: [], title: 'Final gate · LLD round',
+    { id: 'w18-thu', week: 18, kind: 'mock', minutes: 60, problems: [], title: 'Final gate · LLD round',
       steps: [{ text: '/interview-buddy, "machine coding mock, 60 minutes, a problem I have not seen".' }, { text: 'Log it.', href: PLAN_URL }] },
-    { id: 'w17-fri', week: 17, kind: 'resolve', minutes: 50, problems: [], title: 'Final gate · timed re-solves',
+    { id: 'w18-fri', week: 18, kind: 'resolve', minutes: 50, problems: [], title: 'Final gate · timed re-solves',
       steps: mixed.slice(3).map((lc) => ({ text: `${problem(lc).name} — 20 minutes, blank file.`, href: problem(lc).href })) },
-    { id: 'w17-sat', week: 17, kind: 'gate', minutes: 60, problems: [], title: 'Final gate · SD round',
+    { id: 'w18-sat', week: 18, kind: 'gate', minutes: 60, problems: [], title: 'Final gate · SD round',
       steps: [{ text: '/interview-buddy, "onsite SD mock: an unseen problem, 45 minutes". Pass = 3/5 or better.' }, { text: 'Log it.', href: PLAN_URL }] },
-    { id: 'w17-sun', week: 17, kind: 'gate', minutes: 60, problems: [], title: 'Final gate · DSA round 2 and debrief',
+    { id: 'w18-sun', week: 18, kind: 'gate', minutes: 60, problems: [], title: 'Final gate · DSA round 2 and debrief',
       steps: [{ text: '/interview-buddy, "onsite DSA round 2: two never-seen mediums, 45 minutes".' },
         { text: '/interview-buddy, "debrief my final gate week and plan what comes next". From here the course becomes: real interviews, plus whatever they expose.', href: PLAN_URL }] },
   );
